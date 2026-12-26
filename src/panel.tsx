@@ -3,7 +3,7 @@ import {
   Row, Select, Skeleton, Stack, Text, plugin, read, set, type PanelContext
 } from 'orca'
 import { INTERVALS, type Meter, type Reading, type Snapshot } from './protocol.ts'
-import { amount, balance, chinaTime, issueText, percent, tone, usable, newerRelease } from './display.ts'
+import { amount, availabilityLabel, balance, chinaTime, issueText, percent, tone, usable, newerRelease } from './display.ts'
 
 const snapshot = atom<Snapshot | null>(null)
 const busy = atom(false)
@@ -36,19 +36,18 @@ function MeterRow({ item }: { item: Meter }) {
   const used = item.percent
   const school = item.kind === 'window'
   const time = item.until ? (school ? '重置 ' : '到期 ') + chinaTime(item.until) : null
-  const label = item.label + (item.available === false ? ' · 不可用'
-    : item.kind === 'org' ? (item.available ? ' · 共享' : ' · 可用性未知') : '')
+  const availability = availabilityLabel(item)
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" wrap>
         <Row align="center" gap="sm" wrap>
-          <Text weight="semibold">{label}</Text>
+          <Text weight="semibold">{item.label + availability}</Text>
           {time && <Text muted size="xs">{time}</Text>}
         </Row>
         <Text weight="semibold" tone={item.available === false ? 'neutral' : tone(used)}>{percent(used)}</Text>
       </Row>
       {used !== null && (
-        <Progress label={item.label + '已用比例'} labelHidden value={Math.min(100, used)} />
+        <Progress label={item.label + '已用比例' + availability} labelHidden value={Math.min(100, used)} />
       )}
       <Row justify="between" gap="xs" wrap>
         <Text size="sm">{amount(item.used)} / {amount(item.limit)}</Text>
@@ -90,6 +89,7 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
         {data && data.meters.length > 0 && (
           <Text muted size="xs">{school ? '已用 / 预算上限' : '已用 / 总额 · Credits'}</Text>
         )}
+        {school && data && !problem && !data.meters.length && <Text size="sm">平台未提供预算窗口，无法判断余额。</Text>}
         {data?.meters.map((item, i) => (
           <Stack gap="sm" key={i}>
             {i > 0 && <Separator />}

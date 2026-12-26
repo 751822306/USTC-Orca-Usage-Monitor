@@ -66,6 +66,12 @@ export function usable(m: Meter): boolean {
   return m.kind === 'org' ? m.available === true : m.available !== false
 }
 
+export function availabilityLabel(m: Meter): string {
+  if (m.available === false) return ' · 不可用'
+  if (m.kind === 'org') return m.available ? ' · 共享' : ' · 可用性未知'
+  return ''
+}
+
 // Both fields have already passed the release parser's x.y.z check.
 export function newerRelease(versions: Snapshot['versions']): boolean {
   if (!versions?.latest || !versions.installed) return false
@@ -83,7 +89,7 @@ function separateCredits(q: Reading | null): string {
   const extra = q.meters.find(m => m.kind === 'org' && m.available === true && m.percent !== null)
     ?? q.meters.find(m => m.kind !== 'plan' && m.kind !== 'org' && m.available !== false && m.percent !== null)
   const parts = []
-  if (plan?.percent != null) parts.push((extra ? '套餐 ' : '') + percent(plan.percent))
+  if (plan?.percent != null) parts.push((q.meters.length > 1 ? '套餐 ' : '') + percent(plan.percent))
   if (extra) parts.push((extra.kind === 'org' ? '组织 ' : extra.kind === 'addon' ? '加购 ' : '专属 ') + percent(extra.percent))
   return parts.join(' · ') || (q.overall != null ? '总计 ' + percent(q.overall) : shortIssue(q))
 }
@@ -91,8 +97,8 @@ function separateCredits(q: Reading | null): string {
 export function statusItem(state: Snapshot) {
   const { tokenworks: tw, qoder: q } = state
   const main = binding(tw?.meters ?? [])
-  const school = tw?.cached ? '缓存' : tw?.issue || !main ? shortIssue(tw)
-    : main.label + ' ' + percent(main.percent)
+  const school = tw?.cached ? '缓存' : !tw || tw.issue ? shortIssue(tw)
+    : main ? main.label + ' ' + percent(main.percent) : '未提供'
   const text = '词元 ' + school + ' | Qoder ' + separateCredits(q)
   const lines = ['已用比例 · 点击查看详情']
   for (const [name, data] of [['词元', tw], ['Qoder CN', q]] as const) {
@@ -100,7 +106,8 @@ export function statusItem(state: Snapshot) {
     if (data.issue) lines.push(name + '　' + issueText(data.issue, name === '词元'))
     if (data.updatedAt) lines.push((data.cached ? '缓存快照 ' : '平台快照 ') + chinaTime(data.updatedAt))
     if (data.retryAt) lines.push('下次尝试 ' + chinaTime(data.retryAt, false, true))
-    if (data.meters.length) lines.push(name + '　' + data.meters.map(m => m.label + ' ' + (m.available === false ? '不可用' : percent(m.percent))).join(' / '))
+    if (data.meters.length) lines.push(name + '　' + data.meters.map(m =>
+      m.label + availabilityLabel(m) + (m.available === false ? '' : ' ' + percent(m.percent))).join(' / '))
   }
   if (state.checkedAt) lines.push('本机查询 ' + chinaTime(state.checkedAt) + ' · 每 ' + state.interval + ' 分钟')
   const danger = tw?.issue === 'blocked' || (!tw?.cached && main?.remaining != null && main.remaining <= 0) || q?.exceeded

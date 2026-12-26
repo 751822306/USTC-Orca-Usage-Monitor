@@ -1,6 +1,7 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel.tsx'
 import { example, demos } from './panel.check.ts'
+import { statusItem } from './display.ts'
 import { failure, type Snapshot } from './protocol.ts'
 
 test('both account views use server values and independent progress bars', async () => {
@@ -118,4 +119,22 @@ test('a disabled package cannot be presented as spendable credit', async () => {
   assert.ok(view.find({ text: /组织资源包 · 不可用/ }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('empty school windows and unconfirmed organization availability are explicit, including progress labels', async () => {
+  const state = demos.emptyWindows
+  const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
+  try {
+    assert.ok(view.find({ text: /未提供预算窗口/ }))
+    assert.ok(view.find({ text: /RPM 5/ }))
+    assert.equal(view.find({ text: /资源包仍有余额|账号可用额度已耗尽/ }), null)
+    assert.ok(view.find({ text: '组织资源包 · 可用性未知' }))
+    assert.deepEqual(view.findAll({ type: 'Progress' }).map(bar => bar.props.label),
+      ['套餐已用比例', '组织资源包已用比例 · 可用性未知'])
+    const status = statusItem(state)
+    assert.match(status.text, /词元 未提供.*Qoder 套餐 100%$/)
+    assert.match(status.tooltip, /组织资源包 · 可用性未知/)
+  } finally {
+    await view.unmount()
+  }
 })

@@ -16,11 +16,19 @@ function amount(value: unknown): number | null {
   return n !== null && n >= 0 ? n : null
 }
 
-function timestamp(value: unknown): number | null {
+function timestamp(raw: unknown): number | null {
+  const value = typeof raw === 'string' ? raw.trim() : raw
   const n = numeric(value)
-  const ms = n !== null ? (n > 1e12 ? n : n * 1000)
-    : typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/i.test(value)
-      ? Date.parse(value) : NaN
+  let ms: number
+  if (n !== null) ms = n > 1e12 ? n : n * 1000
+  else {
+    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/i.test(value)) return null
+    // Date.parse silently rolls impossible dates such as February 30 into the next month.
+    const day = value.slice(0, 10)
+    const midnight = Date.parse(day)
+    if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== day) return null
+    ms = Date.parse(value)
+  }
   return Number.isFinite(ms) && ms > 0 && ms < 253_402_272_000_000 ? ms : null
 }
 
@@ -49,10 +57,14 @@ function unsynced(status: unknown, error: unknown, freshness: unknown): boolean 
 // account entries can describe the same window. Never add the two amounts together.
 export function parseTokenWorks(payload: unknown, now: number = Date.now()): Reading {
   if (!isObject(payload)) return failure('invalid')
-  if (payload.status === 'unavailable') return failure('unavailable')
   const key = payload.key
+  // An explicit revocation overrides a simultaneous outage and invalidates the cache.
+  if (isObject(key) && typeof key.status === 'string' &&
+      ['inactive', 'disabled', 'blocked', 'suspended', 'revoked', 'expired'].includes(key.status)) {
+    return failure('blocked')
+  }
+  if (payload.status === 'unavailable') return failure('unavailable')
   if (!isObject(key)) return failure('invalid')
-  const blocked = ['inactive', 'disabled', 'blocked', 'suspended', 'revoked', 'expired'].includes(String(key.status))
   const stale = unsynced(payload.usage_status, payload.error_code, payload.freshness) ||
     ['stale', 'pending', 'syncing', 'error'].includes(String(payload.status))
   const keyPending = unsynced(key.usage_status, key.error_code, key.freshness)
@@ -63,8 +75,10 @@ export function parseTokenWorks(payload: unknown, now: number = Date.now()): Rea
     const period = duration(node.budget_duration)
     const cap = amount(node.max_budget)
     const until = timestamp(node.reset_at)
+    const invalidReset = node.reset_at != null && until === null
     const elapsed = (until !== null && until <= now) || node.error_code === 'snapshot_reset_elapsed'
-    const unknown = stale || (isKey && keyPending) || elapsed || unsynced(node.status, node.error_code, node.freshness)
+    const unknown = stale || (isKey && keyPending) || elapsed || invalidReset ||
+      unsynced(node.status, node.error_code, node.freshness)
     if (unknown) pending = true
     if (!period) {
       if (node.budget_duration != null || cap !== null) pending = true
@@ -121,9 +135,13 @@ export function parseTokenWorks(payload: unknown, now: number = Date.now()): Rea
     rpm: rate('rpm_limit', 'rpm'), parallel: rate('max_parallel_requests', 'parallel'),
     tpm: rate('tpm_limit', 'tpm'), unlimited
   }
-  if (blocked) result.issue = 'blocked'
-  else if (pending) result.issue = 'syncing'
-  else if (!meters.length) result.issue = 'unavailable'
+  if (pending) result.issue = 'syncing'
+  else if (!meters.length) {
+    // A confirmed empty list replaces old tiers. A missing or malformed list is a failed lookup.
+    const unlimitedWindow = (node: unknown) => isObject(node) && node.limit_status === 'unlimited'
+    if (!Array.isArray(key.budget_windows) || !key.budget_windows.every(unlimitedWindow) ||
+        (payload.account != null && !unlimitedWindow(payload.account))) result.issue = 'unavailable'
+  }
   return result
 }
 

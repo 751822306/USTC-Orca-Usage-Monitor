@@ -116,6 +116,39 @@ test('stale root metadata cannot expose current spend, balance or stale rate pro
   }
 })
 
+test('disabled keys suppress amounts and limits, including account and rate fields', () => {
+  assert.deepEqual(parseTokenWorks({
+    key: { status: 'disabled', rate_limits: { rpm_limit: 10 },
+      budget_windows: [{ budget_duration: '3h', max_budget: 10, current_spend: 3 }] },
+    account: { budget_duration: '1d', max_budget: 100, spend: 8 }
+  }, now), failure('blocked'))
+})
+
+test('invalid resets cannot promise spendable amounts while older windows without resets still work', () => {
+  const row = { budget_duration: '2h', max_budget: 10, current_spend: 3 }
+  for (const reset_at of ['bad', '2026-01-02T00:00:00', '2026-02-30T00:00:00Z', 0, -1, false]) {
+    const data = parseTokenWorks({ key: { budget_windows: [{ ...row, reset_at }] } }, now)
+    assert.equal(data.issue, 'syncing')
+    assert.equal(data.meters[0].used, null)
+    assert.equal(binding(data.meters), undefined)
+  }
+  for (const reset_at of [null, undefined, ' ' + reset + ' ', '2026-01-01T16:00:00.000000000Z',
+    Date.parse(reset) / 1000, Date.parse(reset)]) {
+    const data = parseTokenWorks({ key: { budget_windows: [{ ...row, reset_at }] } }, now)
+    assert.equal(data.issue, undefined)
+    assert.equal(data.meters[0].remaining, 7)
+    assert.equal(data.meters[0].until, reset_at == null ? null : Date.parse(reset))
+  }
+})
+
+test('a missing or malformed window list is distinct from an explicit empty snapshot', () => {
+  for (const key of [{}, { budget_windows: 'bad' }, { budget_windows: [{}] }]) {
+    assert.equal(parseTokenWorks({ key }, now).issue, 'unavailable')
+  }
+  const account = { budget_duration: '24h', max_budget: 10, spend: 2 }
+  assert.equal(parseTokenWorks({ key: { budget_windows: [] }, account }, now).meters[0].remaining, 8)
+})
+
 test('conflicting resets split matching periods and a zero limit never drives status', () => {
   const data = parseTokenWorks({ key: { budget_windows: [
     { budget_duration: '1d', current_spend: 8, max_budget: 20, reset_at: now + 5000 },
@@ -143,7 +176,7 @@ test('expired and unconfirmed shared credits cannot replace the plan in the stat
       orgResourcePackage: { cap: 500, used: 425, ...fields }
     }, now)
     const item = statusItem({ qoder, tokenworks: null, interval: 1, refreshing: false, checkedAt: now })
-    assert.match(item.text, /Qoder 50%$/)
+    assert.match(item.text, /Qoder 套餐 50%$/)
     assert.equal(item.tone, 'neutral')
   }
 })

@@ -39,8 +39,10 @@ Check the identifier with `orca plugin list --json`. Orca derives the publisher 
 
 ## Reading the gauges
 
+USTC [updates usage snapshots about once a minute](https://tokenworks.ustc.edu.cn/releases/0.3.2.html). If the gateway rejects a request for insufficient budget, its live count takes precedence. Amounts use the platform's units without assuming a currency.
+
 - **USTC windows** show spend, limit, remaining budget and the next reset. Equal durations with compatible limits and resets merge conservatively. Conflicting limits or resets stay separate. Windows can count the same transaction. Do not sum them or convert budget units directly to tokens. The status bar shows the percentage used for the valid window with the smallest known balance. A partial snapshot shows 同步中 (syncing).
-- **Rate limits** show requests per minute (RPM), tokens per minute (TPM) and concurrent requests. 不限 means explicitly unlimited. A dash means unknown. Zero and overspend have distinct displays. After reset, the old amount disappears and an unknown percentage has no progress bar.
+- **Rate limits** show requests per minute (RPM), tokens per minute (TPM) and concurrent requests. 不限 means explicitly unlimited. A dash means unknown. Zero and overspend have distinct displays. An explicitly empty window list clears old tiers. Invalid or elapsed reset times hide the affected amounts until the next valid snapshot. Unknown percentages have no progress bar.
 - **Qoder CN** separates plan, add-on, shared organization and dedicated Credits. The status bar prioritizes the plan and a confirmed available organization package. Other members may spend shared Credits. A full plan can coexist with available packages. Only `isQuotaExceeded: true` marks the whole account exhausted. Packages can expire separately. Unknown shared availability is marked. Session spend is never used to infer the balance.
 
 ![Pending windows, retries, retained readings and a login prompt in the light sidebar](assets/light.png)

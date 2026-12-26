@@ -164,3 +164,47 @@ test('a session replaced during a fetch discards the entire response', async () 
   }, async () => revision, () => start)
   assert.deepEqual(await sync.read(signal), failure('login'))
 })
+
+test('an explicit empty or unlimited snapshot replaces old tiers and rates, even across a later outage', async () => {
+  for (const windows of [[], [{ limit_status: 'unlimited' }]]) {
+    let now = start
+    const replies = [
+      { ...sample('3h'), rpm: 15 },
+      parseTokenWorks({ status: 'ok', data_updated_at: start + 30_000, key: {
+        budget_windows: windows, rate_limits: { rpm_limit: 5 }
+      } }, start + 60_000),
+      failure('busy')
+    ]
+    const source = campusSync(async () => replies.shift()!, undefined, () => now)
+    await source.read(signal)
+    now += 60_000
+    const empty = await source.read(signal)
+    assert.deepEqual(empty.meters, [])
+    assert.equal(empty.cached, undefined)
+    assert.equal(empty.updatedAt, start + 30_000)
+    assert.equal(empty.rpm, 5)
+    assert.equal(source.next(1), now + 60_000)
+    now += 60_000
+    const offline = await source.read(signal)
+    assert.deepEqual(offline.meters, [])
+    assert.equal(offline.rpm, undefined)
+    assert.equal(offline.retryAt, now + 5000)
+  }
+})
+
+test('a failed lookup can reuse a labeled reading until a disabled key invalidates it', async () => {
+  let now = start
+  const replies = [
+    sample('6h'),
+    parseTokenWorks({ status: 'unavailable', key: { budget_windows: [] } }, start),
+    parseTokenWorks({ status: 'unavailable', key: { status: 'revoked' } }, start),
+    failure('network')
+  ]
+  const source = campusSync(async () => replies.shift()!, undefined, () => now)
+  await source.read(signal)
+  now += 60_000
+  assert.equal((await source.read(signal)).cached, true)
+  now += 5000
+  assert.deepEqual(await source.read(signal), failure('blocked'))
+  assert.deepEqual((await source.read(signal)).meters, [])
+})

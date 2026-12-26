@@ -27,6 +27,16 @@ export function example(): Snapshot {
 
 export const demos = {
   packageAvailable: example(),
+  emptyWindows: {
+    ...example(),
+    tokenworks: parseTokenWorks({ data_updated_at: stamp, key: {
+      budget_windows: [], rate_limits: { rpm_limit: 5 }
+    } }, stamp),
+    qoder: parseQoder({
+      userQuota: { total: 100, used: 100 },
+      orgResourcePackage: { cap: 200, used: 20 }
+    }, stamp)
+  },
   personal: {
     ...example(), interval: 3,
     versions: { installed: '1.2.3', latest: '1.2.4' },
