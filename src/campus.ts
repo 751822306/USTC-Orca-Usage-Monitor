@@ -1,0 +1,87 @@
+import { failure, type Reading } from './protocol.ts'
+
+type Source = (signal: AbortSignal) => Promise<Reading>
+type Revision = () => Promise<string | null>
+const MINUTE = 60_000
+const BACKOFF = [5_000, 15_000, 30_000, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE]
+
+// A rollover invalidates amounts, even when the last successful snapshot is still cached.
+function expire(data: Reading, now: number): Reading {
+  if (!data.meters.some(m => m.until !== null && m.until <= now)) return data
+  return {
+    ...data, issue: data.issue ?? 'syncing',
+    meters: data.meters.map(m => m.until === null || m.until > now ? m
+      : { ...m, used: null, remaining: null, percent: null, until: null })
+  }
+}
+
+// The worker serializes polls. Keep only this worker's last sanitized reading for this login.
+export function campusSync(load: Source, revision?: Revision, now: () => number = Date.now) {
+  let scope: string | null = null
+  let previous: Reading | undefined
+  let lastGood: Reading | undefined
+  let checked = 0
+  let allowed = 0
+  let failures = 0
+
+  function reset(next: string | null) {
+    scope = next
+    previous = lastGood = undefined
+    checked = allowed = failures = 0
+  }
+
+  function next(interval: number) {
+    if (!previous) return 0
+    const due = previous.retryAt ?? Math.max(allowed, checked + interval * MINUTE)
+    return previous.meters.reduce((soonest, m) => Math.min(soonest, m.until ?? Infinity), due)
+  }
+
+  async function read(signal: AbortSignal): Promise<Reading> {
+    if (revision) {
+      const current = await revision()
+      if (current !== scope || current === null) reset(current)
+      if (!current) {
+        checked = now()
+        return previous = failure('login')
+      }
+    }
+    if (previous && now() < allowed) return previous = expire(previous, now())
+
+    let result: Reading
+    try {
+      result = await load(signal)
+    } catch (error) {
+      result = failure(error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'unavailable')
+    }
+    if (revision && await revision() !== scope) {
+      reset(null)
+      result = failure('login')
+    }
+    checked = now()
+    const hint = result.retryAfterMs ?? 0
+    if (result.issue === 'login' || result.issue === 'blocked') {
+      lastGood = undefined
+      failures = 0
+      allowed = checked + hint
+    } else if (result.issue && result.issue !== 'syncing') {
+      const delay = BACKOFF[Math.min(failures++, BACKOFF.length - 1)]
+      allowed = checked + Math.max(delay, hint)
+      if (lastGood) {
+        result = { ...expire(lastGood, checked), cached: true, issue: result.issue, retryAfterMs: result.retryAfterMs }
+      }
+      result = { ...result, retryAt: allowed }
+    } else {
+      failures = 0
+      allowed = checked + Math.max(MINUTE, hint)
+      // A new partial snapshot supersedes the old window list, including removed tiers.
+      lastGood = undefined
+      if (result.meters.some(m => m.used !== null)) {
+        result = { ...result, validAt: checked }
+        lastGood = result
+      }
+    }
+    previous = result
+    return result
+  }
+  return { read, next }
+}

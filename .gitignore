@@ -1,0 +1,26 @@
+node_modules/
+.orca/
+
+# 只跟踪插件源码、清单、类型检查入口和文档。诊断输出和本机文件留在本地。
+/*
+!/.gitattributes
+!/.gitignore
+!/README.md
+!/orca-plugin.json
+!/tsconfig.json
+!/src/
+/src/*
+!/src/*.ts
+!/src/*.tsx
+
+.env*
+*.local.*
+*.key
+*.pem
+*.log
+*credentials*
+*cookie*
+*secrets*
+*session*
+*snapshot*
+*cache*

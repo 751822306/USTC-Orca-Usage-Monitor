@@ -1,0 +1,147 @@
+import {
+  atom, Badge, Button, Callout, Card, Heading, Link, Progress, RelativeTime,
+  Row, Select, Skeleton, Stack, Text, plugin, read, set, type PanelContext
+} from 'orca'
+import { INTERVALS, type Meter, type Reading, type Snapshot } from './protocol.ts'
+import { amount, balance, chinaTime, issueText, percent, tone } from './display.ts'
+
+const snapshot = atom<Snapshot | null>(null)
+const busy = atom(false)
+const disconnected = atom(false)
+const choices = INTERVALS.map(n => ({ value: String(n), label: '每 ' + n + ' 分钟' }))
+
+function accept(next: Snapshot) {
+  set(snapshot, next)
+  set(disconnected, false)
+}
+
+async function request(load: () => Promise<Snapshot>) {
+  if (read(busy)) return
+  set(busy, true)
+  try {
+    accept(await load())
+  } catch {
+    set(disconnected, true)
+  } finally {
+    set(busy, false)
+  }
+}
+
+export function setup(ctx: PanelContext) {
+  ctx.subscriptions.push(plugin.on('usage.changed', accept))
+  void request(() => plugin.request('usage.get', undefined, { signal: ctx.signal }))
+}
+
+function MeterRow({ item }: { item: Meter }) {
+  const used = item.percent
+  const school = item.kind === 'window'
+  const time = item.until ? (school ? '重置 ' : '到期 ') + chinaTime(item.until) : null
+  const label = item.label + (item.available === false ? ' · 不可用' : '')
+  return (
+    <Stack gap="xs">
+      <Row justify="between" align="center" wrap>
+        <Text weight="medium">{label}</Text>
+        <Text weight="semibold" tone={tone(used)}>{percent(used)}</Text>
+      </Row>
+      {used !== null && (
+        <Progress label={item.label + '已用比例'} labelHidden value={Math.min(100, used)} />
+      )}
+      <Row justify="between" gap="xs" wrap>
+        <Text size="sm">{amount(item.used)} / {amount(item.limit)}</Text>
+        <Text size="sm" tone={item.remaining !== null && item.remaining < 0 ? 'danger' : 'neutral'}>
+          {balance(item)}
+        </Text>
+      </Row>
+      {time && <Text muted size="xs">{time}</Text>}
+    </Stack>
+  )
+}
+
+function Service({ data, school, versions }: { data: Reading | null; school: boolean; versions?: Snapshot['versions'] }) {
+  const label = school ? '词元计划' : 'Qoder CN'
+  const problem = data?.issue
+  const blocked = data?.exceeded || problem === 'blocked'
+  const badge = data?.cached ? '上次读数' : blocked ? (school ? '已停用' : '已耗尽')
+    : problem ? (problem === 'syncing' ? '同步中' : '待检查')
+    : school ? '中国科大' : (data?.plan ?? 'Credits')
+  const rate = (key: 'rpm' | 'tpm' | 'parallel') => data?.unlimited?.includes(key) ? '不限' : data?.[key] ?? '—'
+  const rates = data?.rpm !== undefined ? 'RPM ' + rate('rpm') + ' · TPM ' + rate('tpm') + ' · 并发 ' + rate('parallel') : ''
+  const hasExtra = data?.meters.some(m => m.kind !== 'plan' && m.available !== false && (m.remaining ?? 0) > 0)
+  const planFull = data?.meters.some(m => m.kind === 'plan' && m.remaining === 0)
+  return (
+    <Card>
+      <Stack gap="md">
+        <Row justify="between" align="center" wrap>
+          <Heading level={2}>{label}</Heading>
+          {data && <Badge tone={blocked ? 'danger' : problem ? 'warning' : 'neutral'}>{badge}</Badge>}
+        </Row>
+        {!data && <Skeleton lines={3} label={'正在查询' + label} />}
+        {problem && (
+          <Callout tone={blocked ? 'danger' : 'warning'} icon="warning">
+            <Text size="sm">{issueText(problem, school)}</Text>
+            {data?.cached && data.validAt && <Text size="xs">上次有效查询 {chinaTime(data.validAt, true)} · 以下为缓存</Text>}
+            {data?.retryAt && <Text size="xs">下次尝试 {chinaTime(data.retryAt, false, true)}</Text>}
+          </Callout>
+        )}
+        {data && data.meters.length > 0 && (
+          <Text muted size="xs">{school ? '已用 / 预算上限' : '已用 / 总额 · Credits'}</Text>
+        )}
+        {data?.meters.map((item, i) => <MeterRow item={item} key={i} />)}
+        {school && data && (
+          <Stack gap="xs">
+            {rates && <Text muted size="xs">{rates}</Text>}
+            <Text size="xs" muted>平台快照 {data.updatedAt ? chinaTime(data.updatedAt, true) : '未提供'} · 北京时间</Text>
+            {versions && (
+              <Text size="xs" muted>
+                词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}
+              </Text>
+            )}
+          </Stack>
+        )}
+        {!school && data && (
+          <Stack gap="xs">
+            {data.exceeded && <Text tone="danger" size="sm">账号可用额度已耗尽</Text>}
+            {!data.exceeded && planFull && hasExtra && (
+              <Text size="sm" tone="warning">套餐已用完，资源包仍有余额</Text>
+            )}
+            {!data.meters.length && data.overall != null && (
+              <Text size="sm">账号已用 {percent(data.overall)}</Text>
+            )}
+            {data.expiresAt && <Text size="xs" muted>套餐到期 {chinaTime(data.expiresAt, true)}</Text>}
+            <Text muted size="xs">用量明细可在<Link href="https://qoder.cn/">官网</Link>的 Settings → Usage 查看。</Text>
+          </Stack>
+        )}
+      </Stack>
+    </Card>
+  )
+}
+
+export default function Panel() {
+  const data = read(snapshot)
+  const lost = read(disconnected)
+  const loading = read(busy) || (!lost && data?.refreshing)
+  return (
+    <Stack gap="md">
+      <Row justify="between" align="center" gap="xs" wrap>
+        {data?.checkedAt ? (
+          <Text muted size="xs">本机查询 {chinaTime(data.checkedAt).slice(-5)} · <RelativeTime at={data.checkedAt} /></Text>
+        ) : <Text muted size="xs">{lost ? '查询中断' : '正在读取额度…'}</Text>}
+        <Button icon="refresh" variant="outline" size="sm" disabled={loading}
+          onPress={() => request(() => plugin.request('usage.refresh'))}>
+          {loading ? '刷新中' : '刷新'}
+        </Button>
+      </Row>
+      {lost && <Callout tone="warning" icon="warning">
+        <Text>无法连接插件，数据可能已过期。请刷新或重启插件。</Text>
+      </Callout>}
+      {(!lost || data) && <Service school data={data?.tokenworks ?? null} versions={data?.versions} />}
+      {(!lost || data) && <Service school={false} data={data?.qoder ?? null} />}
+      <Stack gap="xs">
+        <Select label="自动刷新" options={choices} value={String(data?.interval ?? 1)}
+          disabled={!data || loading}
+          onChange={value => request(() => plugin.request('usage.interval', { minutes: Number(value) }))} />
+        <Text muted size="xs">插件重启后恢复为每分钟刷新。</Text>
+      </Stack>
+    </Stack>
+  )
+}

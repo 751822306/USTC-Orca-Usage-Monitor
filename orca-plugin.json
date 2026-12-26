@@ -1,0 +1,40 @@
+{
+  "manifestVersion": 2,
+  "id": "cn-usage-monitor",
+  "name": "词元 & Qoder 用量",
+  "version": "0.2.0",
+  "description": "对照中国科大词元计划的多档预算与 Qoder CN 的套餐、资源包用量，点击状态栏查看详情。",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [],
+  "contributes": {
+    "panels": [
+      {
+        "id": "usage",
+        "title": "词元 & Qoder 用量",
+        "icon": "gauge",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "usage.open",
+        "title": "查看词元计划与 Qoder CN 用量"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "usage",
+        "text": "词元 … | Qoder …",
+        "icon": "gauge",
+        "tooltip": "点击查看用量与重置时间",
+        "command": "usage.open"
+      }
+    ]
+  }
+}
