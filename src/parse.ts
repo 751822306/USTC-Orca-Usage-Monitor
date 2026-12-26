@@ -41,7 +41,8 @@ function duration(raw: unknown) {
 }
 
 function unsynced(status: unknown, error: unknown, freshness: unknown): boolean {
-  return (status != null && status !== 'ok') || (error != null && error !== 'ok') || freshness === 'stale'
+  return (status != null && status !== 'ok') || (error != null && error !== 'ok') ||
+    freshness === 'stale' || freshness === 'pending'
 }
 
 // Mirror TokenWorks' budget-window semantics, keeping only display fields. Key and
@@ -52,7 +53,8 @@ export function parseTokenWorks(payload: unknown, now: number = Date.now()): Rea
   const key = payload.key
   if (!isObject(key)) return failure('invalid')
   const blocked = ['inactive', 'disabled', 'blocked', 'suspended', 'revoked', 'expired'].includes(String(key.status))
-  const stale = payload.freshness === 'stale' || ['stale', 'pending', 'error'].includes(String(payload.status))
+  const stale = unsynced(payload.usage_status, payload.error_code, payload.freshness) ||
+    ['stale', 'pending', 'syncing', 'error'].includes(String(payload.status))
   const keyPending = unsynced(key.usage_status, key.error_code, key.freshness)
   let pending = stale || keyPending
   const groups: { seconds: number; meter: Meter }[] = []
@@ -64,8 +66,11 @@ export function parseTokenWorks(payload: unknown, now: number = Date.now()): Rea
     const elapsed = (until !== null && until <= now) || node.error_code === 'snapshot_reset_elapsed'
     const unknown = stale || (isKey && keyPending) || elapsed || unsynced(node.status, node.error_code, node.freshness)
     if (unknown) pending = true
-    if (!period) return
-    if (cap === null) pending = true
+    if (!period) {
+      if (node.budget_duration != null || cap !== null) pending = true
+      return
+    }
+    if (cap === null || cap === 0) pending = true
     const spend = unknown ? null : amount(isKey ? node.current_spend : node.spend)
     if (spend === null) pending = true
     const existing = groups.find(({ seconds, meter }) => seconds === period.seconds &&
@@ -73,7 +78,7 @@ export function parseTokenWorks(payload: unknown, now: number = Date.now()): Rea
       (!meter.until || !until || meter.until === until))
     const previous = existing?.meter
     const limit = cap === null ? null : Math.min(previous?.limit ?? cap, cap)
-    const used = previous?.used == null ? spend : Math.max(previous.used, spend ?? 0)
+    const used = previous?.used == null ? spend : spend === null ? previous.used : Math.max(previous.used, spend)
     const meter: Meter = {
       kind: 'window', label: period.label, used, limit, percent: fraction(used, limit),
       remaining: used === null || limit === null ? null : limit - used,
@@ -102,8 +107,10 @@ export function parseTokenWorks(payload: unknown, now: number = Date.now()): Rea
     }
   }
   const rates = isObject(key.rate_limits) ? key.rate_limits : {}
+  const staleRates = stale || keyPending || unsynced(rates.status, rates.error_code, rates.freshness)
   const unlimited: NonNullable<Reading['unlimited']> = []
   function rate(name: string, field: 'rpm' | 'parallel' | 'tpm') {
+    if (staleRates) return null
     if (Array.isArray(rates.unknown_fields) && rates.unknown_fields.includes(name)) return null
     if (rates[name] === null) unlimited.push(field)
     const n = amount(rates[name])
@@ -126,19 +133,26 @@ const PLANS = new Map([
   ['ultra', 'Ultra'], ['enterprise', 'Enterprise'], ['free', 'Free'], ['trial', 'Trial']
 ])
 
-export function parseQoder(usage: unknown): Reading {
+export function parseQoder(usage: unknown, now = Date.now()): Reading {
   if (!isObject(usage)) return failure('unavailable')
   const meters: Meter[] = []
+  const expiresAt = timestamp(usage.expiresAt)
   function add(node: unknown, kind: Meter['kind'], label: string) {
     if (!isObject(node)) return
     if (node.unit != null && !(typeof node.unit === 'string' && /^credits?$/i.test(node.unit))) return
     const limit = amount(kind === 'org' ? node.cap : node.total)
     const used = amount(node.used)
     const remaining = numeric(node.remaining) ?? (limit !== null && used !== null ? limit - used : null)
-    const percent = amount(node.percentage) ?? fraction(used, limit)
+    const reported = amount(node.percentage)
+    const ratio = fraction(used, limit)
+    // A rounded endpoint (0 or 100) can hide non-zero use or a positive balance.
+    const percent = ratio !== null && ((reported === 0 && ratio > 0) ||
+      (reported === 100 && ratio < 100 && remaining !== null && remaining > 0)) ? ratio : reported ?? ratio
     if ([limit, used, remaining, percent].every(v => v === null)) return
-    const meter: Meter = { kind, label, limit, used, remaining, percent, until: timestamp(node.expiresAt) }
-    if (typeof node.available === 'boolean') meter.available = node.available
+    const until = timestamp(node.expiresAt) ?? (kind === 'plan' ? expiresAt : null)
+    const meter: Meter = { kind, label, limit, used, remaining, percent, until }
+    if (until !== null && until <= now) meter.available = false
+    else if (typeof node.available === 'boolean') meter.available = node.available
     meters.push(meter)
   }
   add(usage.userQuota, 'plan', '套餐')
@@ -149,7 +163,7 @@ export function parseQoder(usage: unknown): Reading {
   }
   const overall = amount(usage.totalUsagePercentage)
   if (!meters.length && overall === null && usage.isQuotaExceeded !== true) return failure('unavailable')
-  const result: Reading = { meters, overall, expiresAt: timestamp(usage.expiresAt) }
+  const result: Reading = { meters, overall, expiresAt }
   const plan = typeof usage.userType === 'string' && PLANS.get(usage.userType.toLowerCase())
   if (plan) result.plan = plan
   if (typeof usage.isQuotaExceeded === 'boolean') result.exceeded = usage.isQuotaExceeded

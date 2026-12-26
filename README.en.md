@@ -1,0 +1,87 @@
+# USTC & Qoder Usage Monitor
+
+[简体中文](README.md) · [Changelog](CHANGELOG.md) · [Release v0.3.0](https://github.com/751822306/USTC-Orca-Usage-Monitor/releases/tag/v0.3.0) · [MIT](LICENSE)
+
+![USTC and Qoder Usage Monitor with its dual-ring gauge](assets/cover.png)
+
+See your usage in the Orca status bar. Click the gauge or run **查看词元计划与 Qoder CN 用量** to open a separate sidebar with USTC budget windows, reset times and Qoder CN Credits. Orca's built-in usage popover stays untouched.
+
+A free, unofficial community plugin by [751822306](https://github.com/751822306). No affiliation with or endorsement by USTC, Qoder or Orca. The interface is in Simplified Chinese. Times use Beijing time (UTC+8). All examples below use synthetic data.
+
+![Personal plan and shared organization Credits in the dark sidebar](assets/dark.png)
+
+## Install on Windows
+
+Use Orca Desktop 1.4.248 or later with the Orca CLI, enable plugins under Settings → Plugins and have Git available for Git installs. Tested with Orca 1.4.323. No build or separate Node installation is required. macOS, Linux, remote hosts and headless servers are unsupported.
+
+Sign in to either or both services under the Windows user running Orca.
+
+- **USTC** — Sign in to [TokenWorks](https://tokenworks.ustc.edu.cn/) with an eligible university account.
+- **Qoder CN** — Install the [CN CLI](https://docs.qoder.cn/cli/usage), launch `qoder-cn`, run `/login` and check `/usage`. The international client and IDE-only authentication are unverified.
+
+For a new install, run this command in PowerShell. Existing local installations should follow the upgrade section.
+
+```powershell
+orca plugin install 751822306/USTC-Orca-Usage-Monitor@v0.3.0 --json
+```
+
+Expect `approval_required`. Verify the repository, version, publisher `751822306`, `trusted-worker` execution and empty `capabilities`. Review the host access below before running the returned command with its exact `--approve` fingerprint. Alternatively, use the GitHub repository URL in Orca's Plugins settings. Choose one source.
+
+## Upgrade, migrate or remove
+
+| Current source | How to update |
+| --- | --- |
+| GitHub version tag or community catalog | Run `orca plugin update 751822306.cn-usage-monitor --json`. Catalog installations follow the compatible version offered by that catalog. |
+| Local 0.2.0 folder | In the original folder, check `git status` and `git remote -v`. With a clean checkout and the correct origin, run `git pull --ff-only` and then `orca plugin update local.cn-usage-monitor --json`. Keep the folder in place and avoid a second install. |
+| Development folder | Keep using your folder or remove it from Development folders before installing a release. |
+
+Check the identifier with `orca plugin list --json`. Orca derives the publisher from the GitHub owner or uses `local` for a folder. To switch sources, uninstall the old copy first and verify that only one gauge remains. Use `orca plugin uninstall local.cn-usage-monitor --json` or `orca plugin uninstall 751822306.cn-usage-monitor --json` for the installed identifier only. Orca removes that plugin's saved data. There are no persistent plugin preferences to transfer. Both external clients manage their own sign-ins.
+
+## Reading the gauges
+
+- **USTC windows** show spend, limit, remaining budget and the next reset. Equal durations with compatible limits and resets merge conservatively. Conflicting limits or resets stay separate. Windows can count the same transaction. Do not sum them or convert budget units directly to tokens. The status bar shows the percentage used for the valid window with the smallest known balance. A partial snapshot shows 同步中 (syncing).
+- **Rate limits** show requests per minute (RPM), tokens per minute (TPM) and concurrent requests. 不限 means explicitly unlimited. A dash means unknown. Zero and overspend have distinct displays. After reset, the old amount disappears and an unknown percentage has no progress bar.
+- **Qoder CN** separates plan, add-on, shared organization and dedicated Credits. The status bar prioritizes the plan and a confirmed available organization package. Other members may spend shared Credits. A full plan can coexist with available packages. Only `isQuotaExceeded: true` marks the whole account exhausted. Packages can expire separately. Unknown shared availability is marked. Session spend is never used to infer the balance.
+
+![Pending windows, retries, retained readings and a login prompt in the light sidebar](assets/light.png)
+
+## Refresh and troubleshooting
+
+The default interval is one minute. Select 3, 5 or 10 minutes for the current worker session. A restart restores the default. The clients are queried independently with overlapping polls coalesced. A successful USTC result stays in memory for at least 60 seconds. Manual refresh respects that cache and server waits, while querying Qoder CN again. The platform timestamp comes from USTC. The local time marks the end of the latest check.
+
+| Symptom | Action |
+| --- | --- |
+| Busy, offline or timed out | A previous valid school reading is labeled as cached. Retry waits use the longer of local backoff and `Retry-After`, bounded to 5 seconds through 10 minutes. Amounts expire at reset. Pending snapshots are checked again after the cache floor. |
+| Sign-in required, disabled or missing | Check each client and refresh. A changed or rejected USTC login or disabled key invalidates the cached reading. One service can work while the other is unavailable. |
+| Missing or incompatible CLI | Check the default path below and update the CN CLI. Compare `/usage` or Settings → Usage on [qoder.cn](https://qoder.cn/). |
+| Gauge does not open or appears twice | Open a local workspace and check the Orca CLI. Keep one installation, including any development folders. The sidebar can also be opened directly. |
+
+## Host access and privacy
+
+A `trusted-worker` runs code as your operating-system user in a separate process. `capabilities: []` requests no additional Orca API grants. The worker can still access the host. Review its source before approving.
+
+| Purpose | Access |
+| --- | --- |
+| USTC usage | Reads metadata and contents of `%APPDATA%\tokenworks-desktop-harness\.credentials.yaml`, parsing only `DSH_OIDC_USTC_SESSION`. The valid access token goes to the fixed [id.ustc.edu.cn usage endpoint](https://id.ustc.edu.cn/ai/api/v1/usage) over HTTPS GET. Redirects are rejected. No session renewal, credential writes or model-key queries. |
+| Release hint | Runs Windows `reg.exe` to find the installed TokenWorks version in the current user's uninstall registry. At startup and roughly every 24 hours, an anonymous GET reads the [university release index](https://tokenworks.ustc.edu.cn/releases/). Only stable version numbers are compared. Unrecognized results remain unverified. The plugin never downloads or installs updates. |
+| Qoder CN | Runs `bin\qoderclicn\qoderclicn.exe --sdk` under `%USERPROFILE%\.qoder-cn` with an allowlisted environment. The only steps are initialization, an account usage query and shutdown. The client controls authentication, networking, proxy use and its own local state. Hosts may vary by client and configuration. The plugin makes no direct HTTP requests to Qoder. |
+| Orca | Updates its own item via `statusBar.update`. On click, the local CLI opens panel `usage`, trying the folder identifier only when the published plugin is absent. Website links open only on user action. |
+
+The plugin retains filtered readings, status and version data in worker memory until shutdown. It writes no usage files or credential logs and adds no tracking or analytics. Orca and external clients have their own storage and logging policies. No workspace, prompts or conversation content are collected. No inference requests, quota resets, voucher redemption, private keys or personal billing fallback. Redact identities, readings, credentials and logs before reporting an issue.
+
+## References and checks
+
+Behavior was compared with TokenWorks 0.3.3 and USTC notes on [budget windows](https://tokenworks.ustc.edu.cn/releases/0.2.103.html), [snapshot caching](https://tokenworks.ustc.edu.cn/releases/0.2.108.html) and [retries](https://tokenworks.ustc.edu.cn/releases/0.3.1.html). The Qoder CN adapter uses daemon v2 messages compatible with `@qodercn-ai/qodercn-agent-sdk` 1.0.63. See [account usage](https://docs.qoder.cn/cli/sdk/cost-usage), [authentication](https://docs.qoder.cn/cli/sdk/authentication) and [Credits](https://docs.qoder.cn/product-overview/credits). Client protocols and paths can change.
+
+Run these checks in a clean copy. Tests and panel scenarios use synthetic inputs. Type checking requires development copies of TypeScript and `@types/node`. Generated types and dependencies stay out of the release.
+
+```powershell
+orca plugin validate . --json
+orca plugin inspect . --json
+orca plugin test . --json
+orca plugin check . --json
+orca plugin types . --json
+tsc -p .
+```
+
+Reproduce the panel states from [panel.check.ts](src/panel.check.ts) with a hidden or minimized Orca Desktop window and `orca plugin shot . --scenario personal --theme dark --width 410 --json`. Pair `personal` with `packageAvailable` in dark mode and `partial` with `cached` in light mode. The published layouts render `orca/testing`'s mounted `view.tree()` with the Orca 1.4.323 `PluginDeclarativeView` and its styles. The left column quotes `statusItem` output in an illustrative frame. Third-party product names and trademarks belong to their owners.

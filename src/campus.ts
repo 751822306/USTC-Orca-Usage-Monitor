@@ -32,7 +32,8 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
 
   function next(interval: number) {
     if (!previous) return 0
-    const due = previous.retryAt ?? Math.max(allowed, checked + interval * MINUTE)
+    const due = previous.retryAt ?? (previous.issue === 'syncing'
+      ? allowed : Math.max(allowed, checked + interval * MINUTE))
     return previous.meters.reduce((soonest, m) => Math.min(soonest, m.until ?? Infinity), due)
   }
 

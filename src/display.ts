@@ -11,7 +11,7 @@ export function amount(value: number | null): string {
 export function percent(value: number | null): string {
   if (value === null) return '—'
   if (value > 0 && value < 0.01) return '<0.01%'
-  if (value < 100 && value > 99.95) return '<100%'
+  if (value < 100 && value >= 99.95) return '<100%'
   return Number(value.toFixed(value < 1 ? 2 : 1)) + '%'
 }
 
@@ -45,12 +45,15 @@ function shortIssue(data: Reading | null): string {
   if (data.issue === 'login') return '待登录'
   if (data.issue === 'blocked') return '停用'
   if (data.issue === 'syncing') return '同步中'
+  if (data.issue === 'busy') return '繁忙'
+  if (data.issue === 'timeout') return '超时'
+  if (data.issue === 'network') return '离线'
   return '—'
 }
 
 // The smallest known remaining amount is the binding window in TokenWorks.
 export function binding(meters: Meter[]): Meter | undefined {
-  return meters.filter(m => m.remaining !== null).sort((a, b) => a.remaining! - b.remaining!)[0]
+  return meters.filter(m => m.remaining !== null && m.limit !== null && m.limit > 0).sort((a, b) => a.remaining! - b.remaining!)[0]
 }
 
 export function tone(used: number | null) {
@@ -59,23 +62,37 @@ export function tone(used: number | null) {
   return used >= 80 ? 'warning' : 'accent'
 }
 
+export function usable(m: Meter): boolean {
+  return m.kind === 'org' ? m.available === true : m.available !== false
+}
+
+// Both fields have already passed the release parser's x.y.z check.
+export function newerRelease(versions: Snapshot['versions']): boolean {
+  if (!versions?.latest || !versions.installed) return false
+  const current = versions.installed.split('.').map(Number)
+  for (const [index, n] of versions.latest.split('.').map(Number).entries()) {
+    if (n !== current[index]) return n > current[index]
+  }
+  return false
+}
+
 function separateCredits(q: Reading | null): string {
   if (!q) return '…'
   if (q.exceeded) return '已耗尽'
-  const plan = q.meters.find(m => m.kind === 'plan')
-  const extra = q.meters.find(m => m.kind === 'org' && m.available !== false && m.percent !== null)
-    ?? q.meters.find(m => m.kind !== 'plan' && m.available !== false && m.percent !== null)
+  const plan = q.meters.find(m => m.kind === 'plan' && m.available !== false)
+  const extra = q.meters.find(m => m.kind === 'org' && m.available === true && m.percent !== null)
+    ?? q.meters.find(m => m.kind !== 'plan' && m.kind !== 'org' && m.available !== false && m.percent !== null)
   const parts = []
   if (plan?.percent != null) parts.push((extra ? '套餐 ' : '') + percent(plan.percent))
-  if (extra) parts.push((extra.kind === 'org' ? '组织 ' : '资源包 ') + percent(extra.percent))
-  return parts.join(' · ') || (q.overall != null ? percent(q.overall) : shortIssue(q))
+  if (extra) parts.push((extra.kind === 'org' ? '组织 ' : extra.kind === 'addon' ? '加购 ' : '专属 ') + percent(extra.percent))
+  return parts.join(' · ') || (q.overall != null ? '总计 ' + percent(q.overall) : shortIssue(q))
 }
 
 export function statusItem(state: Snapshot) {
   const { tokenworks: tw, qoder: q } = state
   const main = binding(tw?.meters ?? [])
-  const school = tw?.cached ? '缓存' : tw?.issue !== 'blocked' && main
-    ? main.label + ' ' + percent(main.percent) : shortIssue(tw)
+  const school = tw?.cached ? '缓存' : tw?.issue || !main ? shortIssue(tw)
+    : main.label + ' ' + percent(main.percent)
   const text = '词元 ' + school + ' | Qoder ' + separateCredits(q)
   const lines = ['已用比例 · 点击查看详情']
   for (const [name, data] of [['词元', tw], ['Qoder CN', q]] as const) {
@@ -83,12 +100,12 @@ export function statusItem(state: Snapshot) {
     if (data.issue) lines.push(name + '　' + issueText(data.issue, name === '词元'))
     if (data.updatedAt) lines.push((data.cached ? '缓存快照 ' : '平台快照 ') + chinaTime(data.updatedAt))
     if (data.retryAt) lines.push('下次尝试 ' + chinaTime(data.retryAt, false, true))
-    if (data.meters.length) lines.push(name + '　' + data.meters.map(m => m.label + ' ' + percent(m.percent)).join(' / '))
+    if (data.meters.length) lines.push(name + '　' + data.meters.map(m => m.label + ' ' + (m.available === false ? '不可用' : percent(m.percent))).join(' / '))
   }
   if (state.checkedAt) lines.push('本机查询 ' + chinaTime(state.checkedAt) + ' · 每 ' + state.interval + ' 分钟')
-  const danger = tw?.issue === 'blocked' || (main?.percent ?? 0) >= 100 || q?.exceeded
-  const warning = tw?.issue || q?.issue || (main?.percent ?? 0) >= 80 ||
-    (q?.overall ?? 0) >= 80 || q?.meters.some(m => m.available !== false && (m.percent ?? 0) >= 80)
+  const danger = tw?.issue === 'blocked' || (!tw?.cached && main?.remaining != null && main.remaining <= 0) || q?.exceeded
+  const warning = tw?.issue || q?.issue || tw?.meters.some(m => (m.percent ?? 0) >= 80) ||
+    (q?.overall ?? 0) >= 80 || q?.meters.some(m => usable(m) && (m.percent ?? 0) >= 80)
   return {
     id: 'usage', text: text.slice(0, 64), tooltip: lines.join('\n').slice(0, 256),
     tone: danger ? 'danger' as const : warning ? 'warning' as const : 'neutral' as const

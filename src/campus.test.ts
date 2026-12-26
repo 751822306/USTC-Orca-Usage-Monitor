@@ -139,3 +139,28 @@ test('different budgets and rate limits distinguish missing, zero and unlimited'
   assert.deepEqual(data.unlimited, ['rpm'])
   assert.equal(data.updatedAt, null)
 })
+
+test('a rollover inside the cache waits only for the cache floor, even with a long interval', async () => {
+  let now = start
+  let count = 0
+  const sync = campusSync(async () => ++count === 1
+    ? sample('30m', start + 20_000) : sample('30m', start + 100_000), undefined, () => now)
+  await sync.read(signal)
+  assert.equal(sync.next(10), start + 20_000)
+  now += 20_000
+  assert.equal((await sync.read(signal)).meters[0].remaining, null)
+  assert.equal(count, 1)
+  assert.equal(sync.next(10), start + 60_000)
+  now += 40_000
+  assert.equal((await sync.read(signal)).meters[0].remaining, 70)
+  assert.equal(count, 2)
+})
+
+test('a session replaced during a fetch discards the entire response', async () => {
+  let revision = 'a'
+  const sync = campusSync(async () => {
+    revision = 'b'
+    return sample('6h')
+  }, async () => revision, () => start)
+  assert.deepEqual(await sync.read(signal), failure('login'))
+})

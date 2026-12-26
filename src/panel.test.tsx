@@ -1,6 +1,6 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel.tsx'
-import { example } from './panel.check.ts'
+import { example, demos } from './panel.check.ts'
 import { failure, type Snapshot } from './protocol.ts'
 
 test('both account views use server values and independent progress bars', async () => {
@@ -90,5 +90,32 @@ test('unknown spend has no fake progress, and a failed panel connection can reco
   assert.equal(view.find({ text: /无法连接插件/ }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
+  await view.unmount()
+})
+
+test('synthetic scenarios render without host refusals or warnings', async () => {
+  for (const [name, data] of Object.entries(demos)) {
+    const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': data } }) })
+    try {
+      assert.deepEqual(view.errors, [])
+      assert.deepEqual(view.warnings, [])
+      assert.deepEqual(view.refusals, [])
+      if (name === 'personal') assert.ok(view.find({ text: /可更新/ }))
+      if (name === 'partial') assert.ok(view.find({ text: '余额待更新' }))
+      if (name === 'schoolOffline') assert.ok(view.find({ text: '剩余 800' }))
+    } finally {
+      await view.unmount()
+    }
+  }
+})
+
+test('a disabled package cannot be presented as spendable credit', async () => {
+  const state = example()
+  state.qoder!.meters[1].available = false
+  const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
+  assert.equal(view.find({ text: '剩余 800' }), null)
+  assert.equal(view.find({ text: /资源包仍有余额/ }), null)
+  assert.ok(view.find({ text: /组织资源包 · 不可用/ }))
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

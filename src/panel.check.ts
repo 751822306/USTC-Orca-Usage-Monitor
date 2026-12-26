@@ -1,31 +1,64 @@
-// 'live' reaches the worker. The other isolated scenarios only exercise UI states.
+// All examples are synthetic. No live worker requests, accounts or time-dependent fixtures.
 import { defineCheck } from 'orca/testing'
 import { failure, type Snapshot } from './protocol.ts'
 import { parseTokenWorks, parseQoder } from './parse.ts'
 
+const stamp = Date.UTC(2026, 5, 12, 2, 15)
+const hour = 3_600_000
+
 export function example(): Snapshot {
   return {
-    interval: 1, checkedAt: 1_800_000_000_000, refreshing: false,
+    interval: 1, checkedAt: stamp, refreshing: false,
     tokenworks: parseTokenWorks({
-      status: 'ok', data_updated_at: 1_800_000_000,
-      key: { budget_windows: [{ budget_duration: '3h', max_budget: 60, current_spend: 15 }] },
-      account: { budget_duration: '24h', max_budget: 100, spend: 40 }
-    }),
+      status: 'ok', data_updated_at: stamp - 60_000,
+      key: {
+        budget_windows: [{ budget_duration: '3h', max_budget: 60, current_spend: 15, reset_at: stamp + hour }],
+        rate_limits: { rpm_limit: 60, tpm_limit: 120000, max_parallel_requests: 4 }
+      },
+      account: { budget_duration: '24h', max_budget: 100, spend: 40, reset_at: stamp + 7 * hour }
+    }, stamp),
     qoder: parseQoder({
-      userType: 'teams', isQuotaExceeded: false, totalUsagePercentage: 100,
-      userQuota: { total: 1200, used: 1200, remaining: 0 },
+      userType: 'teams', isQuotaExceeded: false,
+      userQuota: { total: 1200, used: 1200, remaining: 0, expiresAt: stamp + 12 * 24 * hour },
       orgResourcePackage: { cap: 4000, used: 3200, remaining: 800, available: true }
-    })
+    }, stamp)
   }
 }
 
-export default defineCheck({
-  live: {},
-  packageAvailable: { requests: { 'usage.get': example() } },
-  unavailable: { requests: { 'usage.get': {
-    ...example(), tokenworks: failure('login'), qoder: failure('unsupported')
-  } } },
-  refreshing: { requests: { 'usage.get': {
-    ...example(), refreshing: true, tokenworks: failure('syncing'), qoder: failure('timeout')
-  } } }
-})
+export const demos = {
+  packageAvailable: example(),
+  personal: {
+    ...example(), interval: 3,
+    versions: { installed: '1.2.3', latest: '1.2.4' },
+    tokenworks: parseTokenWorks({ data_updated_at: stamp - 30_000, key: {
+      budget_windows: [
+        { budget_duration: '3h', max_budget: 50, current_spend: 43, reset_at: stamp + hour },
+        { budget_duration: '12h', max_budget: 150, current_spend: 78, reset_at: stamp + 5 * hour },
+        { budget_duration: '1d', max_budget: 300, current_spend: 90, reset_at: stamp + 7 * hour }
+      ], rate_limits: { rpm_limit: 40, tpm_limit: null, max_parallel_requests: 3 }
+    } }, stamp),
+    qoder: parseQoder({ userType: 'pro', userQuota: { total: 1000, used: 365 } }, stamp)
+  },
+  cached: {
+    ...example(), tokenworks: {
+      ...example().tokenworks!, issue: 'busy', cached: true, validAt: stamp - 50_000, retryAt: stamp + 30_000
+    }, qoder: failure('login')
+  },
+  partial: {
+    ...example(), tokenworks: parseTokenWorks({ key: {
+      budget_windows: [
+        { budget_duration: '3h', max_budget: 50, current_spend: 40, reset_at: stamp - 1 },
+        { budget_duration: '24h', max_budget: 300, current_spend: 99 }
+      ]
+    } }, stamp),
+    qoder: parseQoder({ userType: 'pro', userQuota: { total: 800, used: 270 },
+      addOnQuota: { total: 500, used: 20 } }, stamp)
+  },
+  schoolOffline: { ...example(), tokenworks: failure('login') },
+  unavailable: { ...example(), tokenworks: failure('login'), qoder: failure('unsupported') },
+  refreshing: { ...example(), refreshing: true, tokenworks: failure('syncing'), qoder: failure('timeout') }
+} satisfies Record<string, Snapshot>
+
+export default defineCheck(Object.fromEntries(
+  Object.entries(demos).map(([name, data]) => [name, { requests: { 'usage.get': data } }])
+))

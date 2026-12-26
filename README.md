@@ -1,41 +1,87 @@
-# USTC 中国科学技术大学词元计划与 Qoder CN 用量插件（Orca，非官方）
+# 中国科大词元计划与 Qoder 用量监控
 
-本项目为个人维护的非官方插件，与中国科学技术大学、Qoder 和 Orca 均无隶属关系。在 Windows 版 Orca 中点击状态栏或执行「查看词元计划与 Qoder CN 用量」打开侧栏，可查看分档余额、重置时间和限速。时间均为北京时间。
+[English](README.en.md) · [版本记录](CHANGELOG.md) · [下载 v0.3.0](https://github.com/751822306/USTC-Orca-Usage-Monitor/releases/tag/v0.3.0) · [MIT](LICENSE)
+
+![双环仪表与 USTC & Qoder Usage Monitor 标题](assets/cover.png)
+
+在 Windows 版 Orca 状态栏查看用量。点击状态栏或运行「查看词元计划与 Qoder CN 用量」，从独立侧栏查看每档预算、重置时间和资源包。插件不改动 Orca 的原生用量弹窗。
+
+这是 [751822306](https://github.com/751822306) 维护的免费社区插件，与中国科学技术大学、Qoder 和 Orca 均无隶属或背书关系。界面为中文。所有时间采用北京时间（UTC+8），下图均使用合成数据。
+
+![深色面板中的个人套餐和组织共享资源包](assets/dark.png)
 
 ## 安装
 
-1. 使用 Orca 1.4.248 或更高版本，启用插件系统。按需在词元工坊和 Qoder CN CLI 登录。
-2. 用有仓库读取权限的账号在 PowerShell 运行以下命令。请从本地目录安装，以保留状态栏命令使用的 `local.cn-usage-monitor` 标识。首次安装时核对来源和后台进程权限，按 Orca 提示完成审批。
+需要 Windows 桌面版 Orca 1.4.248 或更高版本、可用的 Orca CLI，以及用于 Git 安装的 Git。已在 Orca 1.4.323 测试。请在设置的插件页启用插件。暂不支持 macOS、Linux、远程主机和无窗口服务器。无需安装 Node.js 或编译插件。
+
+两个服务分别登录，按需使用一个或两个。
+
+- **词元计划**　安装[校方词元工坊](https://tokenworks.ustc.edu.cn/)，在同一 Windows 用户下登录获授权的学校账号。
+- **Qoder CN**　安装 [Qoder CN CLI](https://docs.qoder.cn/cli/usage)，在 `qoder-cn` 里执行 `/login`，用 `/usage` 核对账号额度。国际版和仅登录 IDE 的情况未验证。
+
+首次安装时在 PowerShell 运行以下命令。已有本地版本请先看下一节。
 
 ```powershell
-git clone https://github.com/751822306/USTC-Orca-Usage-Monitor.git
-Set-Location USTC-Orca-Usage-Monitor
-orca plugin validate . --json
-orca plugin install . --json
+orca plugin install 751822306/USTC-Orca-Usage-Monitor@v0.3.0 --json
 ```
 
-更新时在原目录运行 `git pull --ff-only`，再运行 `orca plugin update local.cn-usage-monitor --json`。插件无需构建。
+出现 `approval_required` 属正常流程。核对 GitHub 仓库、版本、发布者 `751822306`、`trusted-worker` 和空的 `capabilities`，确认接受下文的主机访问范围后，运行本次返回的带 `--approve` 命令。也可在 Orca 插件页通过 GitHub 仓库地址安装。每种来源只选一种。
 
-## 校方同步
+## 升级、迁移与卸载
 
-- **用量**沿用词元工坊当前登录会话，只向固定的校方地址 `https://id.ustc.edu.cn/ai/api/v1/usage` 发送只读请求。按返回数据识别预算窗口、上限、已用量、剩余量、重置时间、RPM、TPM 与并发限制。上限和重置时间相容的同一档取较小余额。缺失与零值分开显示，限速项按校方约定区分未知与不限。
-- **刷新**默认为每分钟一次，可选 3、5 或 10 分钟，重启后恢复默认。有效结果在内存中复用 60 秒，手动刷新也遵守缓存期。平台快照取自校方返回的时间，本机查询时间单列。失败时标记上次有效读数并按 `Retry-After` 与本地退避中较长者重试，等待范围为 5 秒至 10 分钟。重置后不沿用过期金额，检测到登录文件变更或登录失效时清除旧缓存。
-- **客户端版本**从 Windows 当前用户的词元工坊安装登记中识别。启动后和持续运行期间每 24 小时匿名读取[校方正式版列表](https://tokenworks.ustc.edu.cn/releases/)，只显示版本号。网页格式变化或网络异常时显示待核验。版本查询独立于用量，不携带登录信息，不下载或安装更新。
-- **依据**见校方的[平台用量说明](https://tokenworks.ustc.edu.cn/releases/0.2.103.html)、[一分钟快照说明](https://tokenworks.ustc.edu.cn/releases/0.2.108.html)与[故障重试说明](https://tokenworks.ustc.edu.cn/releases/0.3.1.html)。对照词元工坊 0.3.3 随附的用量解析器验证。客户端使用的接口未见面向第三方的稳定性承诺，后续版本可能需要适配。
+| 当前来源 | 操作 |
+| --- | --- |
+| GitHub 版本标签或社区目录 | `orca plugin update 751822306.cn-usage-monitor --json`。目录安装取该目录提供的兼容版本。 |
+| 0.2.0 本地文件夹 | 在原目录核对 `git status` 和 `git remote -v`，工作区干净且来源正确时运行 `git pull --ff-only`，再运行 `orca plugin update local.cn-usage-monitor --json`。保留原目录，不另装 GitHub 版。 |
+| 开发目录 | 继续使用原目录，或先在开发目录设置里移除该项，再改用正式版。 |
 
-## 如何看读数
+`orca plugin list --json` 可查当前标识。清单使用 Orca 的来源推导机制，GitHub 发布方是仓库所有者，本地文件夹仍为 `local`。切换来源时先卸载旧副本，确认状态栏只剩一项。卸载用 `orca plugin uninstall local.cn-usage-monitor --json` 或 `orca plugin uninstall 751822306.cn-usage-monitor --json`，仅对当前安装的标识执行。Orca 会删除该标识下的插件数据，两个客户端的登录仍由各自管理。此插件没有需复制的持久设置。
 
-- **词元计划**显示学校平台的预算数值。状态栏选取已知余额最少的一档，标明窗口时长和已用比例。面板分别列出所有有效窗口。各档可能同时计入一笔消费，请勿累加或直接换算成 token 数。学校快照约每分钟同步一次，刷新不会加快上游记账。
-- **Qoder CN**以 Credits 计量。套餐、加购包、组织共享和专属资源包分别显示。状态栏优先列出套餐和可用的组织包。组织余额由成员共享。只有账号明确返回 `isQuotaExceeded` 才会标记账号已耗尽。套餐到期时间和各资源包到期时间可能不同。
-- **未知值**用横线或「待更新」表示。小于 0.01% 的非零用量会显示为 `<0.01%`。单个服务失败不影响另一个服务。本机查询时间与学校快照时间分别标注。
-- **登录过期**时，请打开词元工坊并确认学校账号可用，或在 `qoder-cn` 里执行 `/login`。Qoder CN 可用 `/usage` 或[官网](https://qoder.cn/)头像下的 Settings → Usage 核对。
+## 如何读数
 
-## 读取范围
+- **校方预算**　按返回的时间窗动态显示已用、上限、余额和重置时间。相同时长且上限、重置时间相容的记录合并，采用较保守的余额。不同上限或相互冲突的重置时间分列。多个窗口可能同时计入同一笔消费，不能相加或直接换算成 token。状态栏选取已知余额最小的有效档位，显示其已用比例。部分档位待更新时显示「同步中」。
+- **限流与未知值**　RPM 为每分钟请求数，TPM 为每分钟 token 数，另列并发上限。明确不限时显示「不限」，缺失或未知显示横线。用量为零、未知、已超支分别展示。重置后等待新快照，未知比例不画进度条。
+- **Qoder CN Credits**　套餐、加购、组织共享和专属包分别展示。状态栏优先显示套餐和确认可用的组织包。组织余额由成员共享，套餐已满不代表账号额度已耗尽。只有账号返回 `isQuotaExceeded: true` 才提示账号耗尽。资源包可能有独立到期日，无法确认共享包可用性时会单独标注。不会用会话 token 或 Credits 反推账号额度。
 
-插件使用 `trusted-worker`，以当前用户权限运行，无额外 Orca 能力声明。校方请求拒绝重定向，不续签或导出凭据，不请求模型密钥或配置，不重置额度、不使用券。面板只接收筛选后的数值、状态和固定标签。用量不写入磁盘。状态栏命令通过本机 Orca CLI 打开插件面板。
+![浅色面板中的重置、限流缓存和单路登录提示](assets/light.png)
 
-Qoder CN 由本机客户端通过 SDK 模式查询，只请求套餐用量，不创建模型对话。客户端可能按正常流程更新自身状态。Qoder CN CLI 1.2.5 的 `status -o json` 只提供账号状态。插件对接 [SDK 用量查询](https://docs.qoder.cn/cli/sdk/cost-usage) 和[本机登录态](https://docs.qoder.cn/cli/sdk/authentication)，采用与 `@qodercn-ai/qodercn-agent-sdk` 1.0.63 兼容的 daemon v2 控制消息。无需安装 SDK 或导出访问令牌。底层协议可能随 CLI 更新而变化。无法取到账号额度时不会把会话消耗当成余额。可参考[官方用量面板](https://docs.qoder.cn/cli/usage)和[额度说明](https://docs.qoder.cn/product-overview/credits)。
+## 刷新与排障
 
-## 验证
+默认每分钟刷新，可选 3、5、10 分钟，插件重启恢复默认。两路独立请求，重叠查询合并。学校有效结果在内存中至少复用 60 秒，手动刷新也遵守缓存和服务端等待时间。Qoder CN 手动刷新会重新查询。平台快照时间由校方返回，本机查询时间记录本轮检查完成时间，二者可能不同。
 
-`orca plugin test . --json` 运行模拟测试，无需登录。`orca plugin check . --json` 校验面板，其中 `live` 场景使用当前客户端，会访问真实服务。请勿分享真实读数或检查命令的完整输出。可选类型检查需先运行 `orca plugin types . --json`，再使用 TypeScript 和 `@types/node` 运行 `tsc -p .`。
+| 表现 | 处理 |
+| --- | --- |
+| 学校繁忙、网络错误或超时 | 有上次有效读数时标明缓存。按本地退避和 `Retry-After` 的较长者重试，等待 5 秒至 10 分钟。到重置点清空旧金额，待同步时最快一分钟后重查。 |
+| 待登录、已停用或数据缺失 | 分别在词元工坊和 `qoder-cn` 确认登录及权限，再刷新。检查到校方登录文件变更、失效或凭据停用后丢弃旧缓存。单路失败时另一路仍可用。 |
+| 找不到 CLI 或协议不兼容 | 检查下方默认路径，更新 Qoder CN CLI。可用 `/usage` 或[官网](https://qoder.cn/)的 Settings → Usage 核对。 |
+| 点击无响应或出现两份 | 先打开本地工作区，确认 Orca CLI 可用。检查安装标识和开发目录，保留一个来源，也可直接打开右侧栏。 |
+
+## 访问范围和隐私
+
+`trusted-worker` 在独立进程中以当前用户权限执行本地代码。`capabilities: []` 表示未额外申请 Orca 主机 API 能力，仍可访问操作系统。请先审阅源码。
+
+| 用途 | 实际访问 |
+| --- | --- |
+| 校方用量 | 读取 `%APPDATA%\tokenworks-desktop-harness\.credentials.yaml` 的文件属性和内容，只解析 `DSH_OIDC_USTC_SESSION`。用有效会话的访问令牌向固定的 [id.ustc.edu.cn 用量接口](https://id.ustc.edu.cn/ai/api/v1/usage) 发起 HTTPS GET，拒绝重定向。不续签、不改写登录文件、不查询模型密钥。 |
+| 校方版本提示 | 用 Windows `reg.exe` 查询当前用户卸载登记中的词元工坊版本。启动后及约每 24 小时匿名读取[正式版列表](https://tokenworks.ustc.edu.cn/releases/)，只比较正式版本号。识别失败时显示待核验。链接由用户点击打开，插件不会下载、安装或强制更新。 |
+| Qoder CN | 在 `%USERPROFILE%\.qoder-cn` 下运行 `bin\qoderclicn\qoderclicn.exe --sdk`，传入筛选后的环境变量，仅初始化、查询账号用量并退出。客户端自行处理登录、代理、网络和本地状态，具体外联主机由其版本与配置决定。插件不直接向 Qoder 发送 HTTP 请求。 |
+| 状态栏与侧栏 | 通过 `statusBar.update` 更新自身状态栏。点击时调用本机 Orca CLI 打开 `usage` 面板，仅在未找到 GitHub 标识时尝试本地标识。 |
+
+插件只在内存保留筛选后的用量、状态和版本信息，关闭后台进程即清除。无跟踪、分析上报、用量文件或凭据日志。Orca 和外部客户端各自的状态与日志按其自身规则保留。插件不采集会话、工作区或提示词，不发起模型请求、不重置额度、不用券、不回退至个人密钥或私人计费。反馈问题请勿附带真实用量、身份、凭据或完整日志。
+
+## 依据和验证
+
+对照词元工坊 0.3.3 的用量解析行为，以及校方的[分档说明](https://tokenworks.ustc.edu.cn/releases/0.2.103.html)、[快照缓存](https://tokenworks.ustc.edu.cn/releases/0.2.108.html)和[故障重试](https://tokenworks.ustc.edu.cn/releases/0.3.1.html)。Qoder CN 采用与 `@qodercn-ai/qodercn-agent-sdk` 1.0.63 兼容的 daemon v2 消息，参考[账号额度](https://docs.qoder.cn/cli/sdk/cost-usage)、[本机登录](https://docs.qoder.cn/cli/sdk/authentication)和 [Credits 规则](https://docs.qoder.cn/product-overview/credits)。上游接口和本地路径可能变化。
+
+在干净副本运行以下命令。测试和面板场景使用合成数据。类型检查需先在开发环境提供 TypeScript 和 `@types/node`，生成的类型和依赖不随插件发布。
+
+```powershell
+orca plugin validate . --json
+orca plugin inspect . --json
+orca plugin test . --json
+orca plugin check . --json
+orca plugin types . --json
+tsc -p .
+```
+
+预览取自 [panel.check.ts](src/panel.check.ts) 的固定场景。可在隐藏或最小化的 Orca 桌面窗口上运行 `orca plugin shot . --scenario personal --theme dark --width 410 --json`。深色图搭配 `packageAvailable`，浅色图使用 `partial` 和 `cached`。发布图将 `orca/testing` 的 `mount` 和 `view.tree()` 输出交给 Orca 1.4.323 的 `PluginDeclarativeView` 与配套样式渲染，再并排排版。左侧展示 `statusItem` 返回的文本，外框和图标为原创示意。客户端、产品名称及其商标归各自所有。

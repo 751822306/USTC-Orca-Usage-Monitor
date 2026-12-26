@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { parseTokenWorks, parseQoder } from './parse.ts'
 import { sessionAccess } from './tokenworks.ts'
 import { quotaReply } from './qoder.ts'
-import { amount, binding, chinaTime, percent, statusItem } from './display.ts'
+import { amount, binding, chinaTime, percent, statusItem, newerRelease } from './display.ts'
 import { failure, type Snapshot } from './protocol.ts'
 
 const now = Date.parse('2026-01-01T00:00:00Z')
@@ -100,4 +100,57 @@ test('Qoder ignores session totals, missing fields, non-Credits units and arbitr
   assert.equal(partial.meters[0].used, null)
   assert.equal(partial.meters[0].remaining, null)
   assert.equal(partial.meters[0].percent, null)
+})
+
+test('stale root metadata cannot expose current spend, balance or stale rate promises', () => {
+  for (const flag of [{ status: 'syncing' }, { error_code: 'snapshot_stale' }, { freshness: 'pending' }]) {
+    const data = parseTokenWorks({ ...flag, key: {
+      budget_windows: [{ budget_duration: '2h', max_budget: 30, current_spend: 20 }],
+      rate_limits: { rpm_limit: 10, max_parallel_requests: null }
+    } }, now)
+    assert.equal(data.issue, 'syncing')
+    assert.equal(data.meters[0].used, null)
+    assert.equal(data.meters[0].remaining, null)
+    assert.equal(data.rpm, null)
+    assert.deepEqual(data.unlimited, [])
+  }
+})
+
+test('conflicting resets split matching periods and a zero limit never drives status', () => {
+  const data = parseTokenWorks({ key: { budget_windows: [
+    { budget_duration: '1d', current_spend: 8, max_budget: 20, reset_at: now + 5000 },
+    { budget_duration: '1h', current_spend: 0, max_budget: 0 },
+    { budget_duration: '4h', current_spend: 8, limit_status: 'unlimited' }
+  ] }, account: { budget_duration: '24h', spend: 10, max_budget: 20, reset_at: now + 6000 } }, now)
+  assert.deepEqual(data.meters.map(m => m.remaining), [0, 12, 10])
+  assert.equal(binding(data.meters)?.remaining, 10)
+  assert.equal(binding(data.meters)?.label, '24h · 2')
+  assert.equal(percent(99.95), '<100%')
+})
+
+test('rounded boundary percentages do not hide tiny spend or a positive balance', () => {
+  const q = parseQoder({
+    userQuota: { used: 1, total: 100000, percentage: 0 },
+    orgResourcePackage: { used: 99999, cap: 100000, percentage: 100, available: true }
+  })
+  assert.deepEqual(q.meters.map(m => percent(m.percent)), ['<0.01%', '<100%'])
+})
+
+test('expired and unconfirmed shared credits cannot replace the plan in the status bar', () => {
+  for (const fields of [{ available: false }, { available: true, expiresAt: now }, {}]) {
+    const qoder = parseQoder({
+      userQuota: { total: 100, used: 50 },
+      orgResourcePackage: { cap: 500, used: 425, ...fields }
+    }, now)
+    const item = statusItem({ qoder, tokenworks: null, interval: 1, refreshing: false, checkedAt: now })
+    assert.match(item.text, /Qoder 50%$/)
+    assert.equal(item.tone, 'neutral')
+  }
+})
+
+test('the public release hint compares versions numerically and never guesses missing versions', () => {
+  assert.equal(newerRelease({ installed: '1.2.9', latest: '1.2.10' }), true)
+  assert.equal(newerRelease({ installed: '1.3.1', latest: '1.2.10' }), false)
+  assert.equal(newerRelease({ installed: '2.0.1', latest: '2.0.1' }), false)
+  assert.equal(newerRelease({ installed: null, latest: '2.0.1' }), false)
 })

@@ -1,9 +1,10 @@
 {
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "cn-usage-monitor",
-  "name": "词元 & Qoder 用量",
-  "version": "0.2.0",
-  "description": "对照中国科大词元计划的多档预算与 Qoder CN 的套餐、资源包用量，点击状态栏查看详情。",
+  "name": "USTC & Qoder Usage Monitor",
+  "version": "0.3.0",
+  "description": "中国科大词元计划与 Qoder 用量监控。非官方 Windows 插件，分列预算窗口和个人、共享额度。Unofficial Windows sidebar and status bar for USTC budgets and Qoder CN Credits.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -36,5 +37,30 @@
         "command": "usage.open"
       }
     ]
-  }
+  },
+  "author": {
+    "name": "751822306",
+    "url": "https://github.com/751822306"
+  },
+  "repository": "https://github.com/751822306/USTC-Orca-Usage-Monitor",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "USTC & Qoder Usage Monitor · 中国科大词元计划与 Qoder 用量监控，双环仪表图标 / Dual-ring gauge."
+  },
+  "screenshots": [
+    {
+      "path": "assets/dark.png",
+      "theme": "dark",
+      "alt": "Dark sidebar with USTC windows and separate Qoder plan and shared Credits. 深色侧栏，个人与共享额度分列。",
+      "caption": "Personal plan and shared Credits · 个人套餐与组织共享额度（模拟数据）"
+    },
+    {
+      "path": "assets/light.png",
+      "theme": "light",
+      "alt": "Light sidebar showing pending usage, last good reading, retry time and sign-in prompt. 浅色侧栏，同步、缓存与重试。",
+      "caption": "Pending windows and recovery · 窗口重置、限流与登录提示（模拟数据）"
+    }
+  ]
 }

@@ -1,11 +1,20 @@
 node_modules/
 .orca/
 
-# 只跟踪插件源码、清单、类型检查入口和文档。诊断输出和本机文件留在本地。
+# Only the plugin, its tests, documentation, license and reviewed images.
 /*
 !/.gitattributes
 !/.gitignore
 !/README.md
+!/README.en.md
+!/LICENSE
+!/CHANGELOG.md
+!/assets/
+/assets/*
+!/assets/icon.png
+!/assets/cover.png
+!/assets/dark.png
+!/assets/light.png
 !/orca-plugin.json
 !/tsconfig.json
 !/src/

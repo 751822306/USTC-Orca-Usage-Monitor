@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { attach, OPEN_ARGS } from './worker.ts'
+import { attach, showUsage } from './worker.ts'
 import { parseQoder, parseTokenWorks } from './parse.ts'
 import type { Reading } from './protocol.ts'
 
@@ -40,7 +40,6 @@ test('concurrent requests share a poll, send one result, and update the host wit
     assert.deepEqual(worker.logs, [])
     await worker.command('usage.open')
     assert.equal(sample.opens(), 1)
-    assert.deepEqual(OPEN_ARGS, ['plugin', 'open', 'local.cn-usage-monitor', '--panel', 'usage', '--environment', 'local', '--json'])
     await worker.request('usage.get')
     assert.equal(polls, 1)
     assert.equal((await worker.request('usage.interval', { minutes: 0 })).interval, 1)
@@ -65,5 +64,20 @@ test('one failing source cannot hide a working source or expose raw errors to Or
     assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()
+  }
+})
+
+test('status bar opens the published panel and only falls back on plugin_not_found', async () => {
+  for (const first of ['opened', 'absent', 'failed'] as const) {
+    const calls: string[][] = []
+    const result = await showUsage(async args => {
+      calls.push(args)
+      return calls.length === 1 ? first : 'opened'
+    })
+    assert.equal(Boolean(result), first === 'failed')
+    const expected = ['plugin', 'open', '751822306.cn-usage-monitor', '--panel', 'usage', '--environment', 'local', '--json']
+    assert.deepEqual(calls[0], expected)
+    assert.equal(calls.length, first === 'absent' ? 2 : 1)
+    if (first === 'absent') assert.deepEqual(calls[1], ['plugin', 'open', 'local.cn-usage-monitor', ...expected.slice(3)])
   }
 })

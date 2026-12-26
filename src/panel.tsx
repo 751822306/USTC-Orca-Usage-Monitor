@@ -1,9 +1,9 @@
 import {
-  atom, Badge, Button, Callout, Card, Heading, Link, Progress, RelativeTime,
+  atom, Badge, Button, Callout, Card, Heading, Link, Progress, Separator,
   Row, Select, Skeleton, Stack, Text, plugin, read, set, type PanelContext
 } from 'orca'
 import { INTERVALS, type Meter, type Reading, type Snapshot } from './protocol.ts'
-import { amount, balance, chinaTime, issueText, percent, tone } from './display.ts'
+import { amount, balance, chinaTime, issueText, percent, tone, usable, newerRelease } from './display.ts'
 
 const snapshot = atom<Snapshot | null>(null)
 const busy = atom(false)
@@ -36,23 +36,26 @@ function MeterRow({ item }: { item: Meter }) {
   const used = item.percent
   const school = item.kind === 'window'
   const time = item.until ? (school ? '重置 ' : '到期 ') + chinaTime(item.until) : null
-  const label = item.label + (item.available === false ? ' · 不可用' : '')
+  const label = item.label + (item.available === false ? ' · 不可用'
+    : item.kind === 'org' ? (item.available ? ' · 共享' : ' · 可用性未知') : '')
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" wrap>
-        <Text weight="medium">{label}</Text>
-        <Text weight="semibold" tone={tone(used)}>{percent(used)}</Text>
+        <Row align="center" gap="sm" wrap>
+          <Text weight="semibold">{label}</Text>
+          {time && <Text muted size="xs">{time}</Text>}
+        </Row>
+        <Text weight="semibold" tone={item.available === false ? 'neutral' : tone(used)}>{percent(used)}</Text>
       </Row>
       {used !== null && (
         <Progress label={item.label + '已用比例'} labelHidden value={Math.min(100, used)} />
       )}
       <Row justify="between" gap="xs" wrap>
         <Text size="sm">{amount(item.used)} / {amount(item.limit)}</Text>
-        <Text size="sm" tone={item.remaining !== null && item.remaining < 0 ? 'danger' : 'neutral'}>
-          {balance(item)}
+        <Text size="sm" tone={item.available !== false && item.remaining !== null && item.remaining < 0 ? 'danger' : 'neutral'}>
+          {item.available === false ? '不可用' : balance(item)}
         </Text>
       </Row>
-      {time && <Text muted size="xs">{time}</Text>}
     </Stack>
   )
 }
@@ -66,18 +69,19 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
     : school ? '中国科大' : (data?.plan ?? 'Credits')
   const rate = (key: 'rpm' | 'tpm' | 'parallel') => data?.unlimited?.includes(key) ? '不限' : data?.[key] ?? '—'
   const rates = data?.rpm !== undefined ? 'RPM ' + rate('rpm') + ' · TPM ' + rate('tpm') + ' · 并发 ' + rate('parallel') : ''
-  const hasExtra = data?.meters.some(m => m.kind !== 'plan' && m.available !== false && (m.remaining ?? 0) > 0)
-  const planFull = data?.meters.some(m => m.kind === 'plan' && m.remaining === 0)
+  const hasExtra = data?.meters.some(m => m.kind !== 'plan' && usable(m) && (m.remaining ?? 0) > 0)
+  const planFull = data?.meters.some(m => m.kind === 'plan' && usable(m) && m.remaining !== null && m.remaining <= 0 && (m.limit ?? 0) > 0)
   return (
     <Card>
-      <Stack gap="md">
+      <Stack gap="sm">
         <Row justify="between" align="center" wrap>
           <Heading level={2}>{label}</Heading>
           {data && <Badge tone={blocked ? 'danger' : problem ? 'warning' : 'neutral'}>{badge}</Badge>}
         </Row>
         {!data && <Skeleton lines={3} label={'正在查询' + label} />}
         {problem && (
-          <Callout tone={blocked ? 'danger' : 'warning'} icon="warning">
+          <Callout tone={blocked ? 'danger' : 'warning'} icon="warning"
+            title={data?.cached ? '正在重试' : problem === 'login' ? '需要登录' : school ? '平台状态' : '客户端状态'}>
             <Text size="sm">{issueText(problem, school)}</Text>
             {data?.cached && data.validAt && <Text size="xs">上次有效查询 {chinaTime(data.validAt, true)} · 以下为缓存</Text>}
             {data?.retryAt && <Text size="xs">下次尝试 {chinaTime(data.retryAt, false, true)}</Text>}
@@ -86,14 +90,19 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
         {data && data.meters.length > 0 && (
           <Text muted size="xs">{school ? '已用 / 预算上限' : '已用 / 总额 · Credits'}</Text>
         )}
-        {data?.meters.map((item, i) => <MeterRow item={item} key={i} />)}
+        {data?.meters.map((item, i) => (
+          <Stack gap="sm" key={i}>
+            {i > 0 && <Separator />}
+            <MeterRow item={item} />
+          </Stack>
+        ))}
         {school && data && (
           <Stack gap="xs">
             {rates && <Text muted size="xs">{rates}</Text>}
-            <Text size="xs" muted>平台快照 {data.updatedAt ? chinaTime(data.updatedAt, true) : '未提供'} · 北京时间</Text>
+            <Text size="xs" muted>平台快照 {data.updatedAt ? chinaTime(data.updatedAt, true) : '未提供'}</Text>
             {versions && (
               <Text size="xs" muted>
-                词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}
+                词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}{newerRelease(versions) ? ' · 可更新' : ''}
               </Text>
             )}
           </Stack>
@@ -104,10 +113,10 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
             {!data.exceeded && planFull && hasExtra && (
               <Text size="sm" tone="warning">套餐已用完，资源包仍有余额</Text>
             )}
-            {!data.meters.length && data.overall != null && (
+            {data.overall != null && (data.meters.length !== 1 || data.meters[0].percent !== data.overall) && (
               <Text size="sm">账号已用 {percent(data.overall)}</Text>
             )}
-            {data.expiresAt && <Text size="xs" muted>套餐到期 {chinaTime(data.expiresAt, true)}</Text>}
+            {data.expiresAt && !data.meters.some(m => m.kind === 'plan' && m.until === data.expiresAt) && <Text size="xs" muted>套餐到期 {chinaTime(data.expiresAt, true)}</Text>}
             <Text muted size="xs">用量明细可在<Link href="https://qoder.cn/">官网</Link>的 Settings → Usage 查看。</Text>
           </Stack>
         )}
@@ -124,7 +133,7 @@ export default function Panel() {
     <Stack gap="md">
       <Row justify="between" align="center" gap="xs" wrap>
         {data?.checkedAt ? (
-          <Text muted size="xs">本机查询 {chinaTime(data.checkedAt).slice(-5)} · <RelativeTime at={data.checkedAt} /></Text>
+          <Text muted size="xs">本机查询 {chinaTime(data.checkedAt, false, true)} · 北京时间</Text>
         ) : <Text muted size="xs">{lost ? '查询中断' : '正在读取额度…'}</Text>}
         <Button icon="refresh" variant="outline" size="sm" disabled={loading}
           onPress={() => request(() => plugin.request('usage.refresh'))}>
