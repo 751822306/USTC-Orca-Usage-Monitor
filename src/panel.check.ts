@@ -27,6 +27,28 @@ export function example(): Snapshot {
 
 export const demos = {
   packageAvailable: example(),
+  exhausted: {
+    ...example(),
+    tokenworks: parseTokenWorks({ data_updated_at: stamp - 9 * 60_000, key: {
+      budget_windows: [
+        { budget_duration: '3h', max_budget: 20, current_spend: 20, reset_at: stamp + hour },
+        { budget_duration: '1d', max_budget: 90, current_spend: 90, reset_at: stamp + 7 * hour }
+      ]
+    } }, stamp),
+    qoder: parseQoder({
+      userQuota: { total: 20, used: 20 },
+      orgResourcePackage: { cap: 100, used: 100, available: true },
+      addOnQuota: { total: 15, used: 3 }
+    }, stamp)
+  },
+  missingReset: {
+    ...example(),
+    tokenworks: parseTokenWorks({ key: { budget_windows: [
+      { budget_duration: '3h', max_budget: 20, current_spend: 21, reset_at: stamp + hour },
+      { budget_duration: '1d', max_budget: 90, current_spend: 90 }
+    ] } }, stamp),
+    qoder: parseQoder({ userQuota: { remaining: 0 }, addOnQuota: { remaining: 12 } }, stamp)
+  },
   emptyWindows: {
     ...example(),
     tokenworks: parseTokenWorks({ data_updated_at: stamp, key: {

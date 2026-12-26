@@ -2,6 +2,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel.tsx'
 import { example, demos } from './panel.check.ts'
 import { statusItem } from './display.ts'
+import { parseQoder } from './parse.ts'
 import { failure, type Snapshot } from './protocol.ts'
 
 test('both account views use server values and independent progress bars', async () => {
@@ -11,7 +12,7 @@ test('both account views use server values and independent progress bars', async
   assert.ok(view.find({ text: 'Qoder CN' }))
   assert.ok(view.find({ text: '15 / 60' }))
   assert.ok(view.find({ text: '剩余 800' }))
-  assert.ok(view.find({ text: '套餐已用完，资源包仍有余额' }))
+  assert.ok(view.find({ text: '套餐已用完，组织资源包剩余 800' }))
   assert.equal(view.find({ text: '账号可用额度已耗尽' }), null)
   const bars = view.findAll({ type: 'Progress' })
   assert.deepEqual(bars.map(b => b.props.value), [25, 40, 100, 80])
@@ -115,7 +116,7 @@ test('a disabled package cannot be presented as spendable credit', async () => {
   state.qoder!.meters[1].available = false
   const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
   assert.equal(view.find({ text: '剩余 800' }), null)
-  assert.equal(view.find({ text: /资源包仍有余额/ }), null)
+  assert.equal(view.find({ text: /套餐已用完/ }), null)
   assert.ok(view.find({ text: /组织资源包 · 不可用/ }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -127,13 +128,76 @@ test('empty school windows and unconfirmed organization availability are explici
   try {
     assert.ok(view.find({ text: /未提供预算窗口/ }))
     assert.ok(view.find({ text: /RPM 5/ }))
-    assert.equal(view.find({ text: /资源包仍有余额|账号可用额度已耗尽/ }), null)
+    assert.equal(view.find({ text: /套餐已用完|账号可用额度已耗尽/ }), null)
     assert.ok(view.find({ text: '组织资源包 · 可用性未知' }))
     assert.deepEqual(view.findAll({ type: 'Progress' }).map(bar => bar.props.label),
       ['套餐已用比例', '组织资源包已用比例 · 可用性未知'])
     const status = statusItem(state)
     assert.match(status.text, /词元 未提供.*Qoder 套餐 100%$/)
     assert.match(status.tooltip, /组织资源包 · 可用性未知/)
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('two exhausted windows show the last reset as a recheck, without hiding earlier resets or available add-ons', async () => {
+  const state = demos.exhausted
+  const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
+  try {
+    assert.ok(view.find({ text: '2 档已用尽，17:15 后复查' }))
+    assert.ok(view.find({ text: '重置 06-12 11:15' }))
+    assert.ok(view.find({ text: '重置 06-12 17:15' }))
+    assert.ok(view.find({ text: /比本机查询早 9 分钟/ }))
+    assert.ok(view.find({ text: '套餐已用完，加购包剩余 12' }))
+    assert.ok(view.find({ text: '组织资源包 · 共享' }))
+    const item = statusItem(state)
+    assert.equal(item.text, '词元 2档用尽 | Qoder 套餐 100% · 加购 20%')
+    assert.match(item.tooltip, /17:15 后复查/)
+    assert.equal(item.tone, 'danger')
+    await view.post('usage.changed', demos.missingReset)
+    assert.ok(view.find({ text: '2 档已用尽，重置时间不全' }))
+    assert.equal(view.find({ text: /后复查/ }), null)
+    assert.equal(view.find({ text: /比本机查询早/ }), null)
+    assert.match(statusItem(demos.missingReset).text, /套餐余 0 · 加购余 12$/)
+    assert.match(statusItem(demos.missingReset).tooltip, /加购包 剩余 12/)
+    assert.deepEqual(view.warnings, [])
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.refusals, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('cached readings do not predict recovery and backoff still allows refreshing Qoder', async () => {
+  const state = { ...demos.exhausted, tokenworks: {
+    ...demos.exhausted.tokenworks, issue: 'busy' as const, cached: true,
+    retryAt: demos.exhausted.checkedAt! + 60_000
+  } }
+  let presses = 0
+  const host = mockHost({ requests: {
+    'usage.get': state,
+    'usage.interval': ({ minutes }) => {
+      assert.equal(minutes, 5)
+      return { ...state, interval: 5 }
+    },
+    'usage.refresh': () => {
+      presses++
+      return { ...state, qoder: parseQoder({ isQuotaExceeded: true }) }
+    }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    assert.ok(view.find({ text: /等待期间仍可刷新 Qoder/ }))
+    assert.ok(view.find({ text: /下次尝试 06-12 10:16:00/ }))
+    assert.equal(view.find({ text: /后复查/ }), null)
+    assert.ok(!statusItem(state).tooltip.includes('后复查'))
+    await view.press({ text: '刷新' })
+    assert.equal(presses, 1)
+    assert.ok(view.find({ text: '账号可用额度已耗尽' }))
+    await view.select({ label: '自动刷新' }, '5')
+    assert.equal(view.valueOf({ label: '自动刷新' }), '5')
+    assert.ok(view.find({ text: /等待期间仍可刷新 Qoder/ }))
+    assert.deepEqual(view.errors, [])
   } finally {
     await view.unmount()
   }

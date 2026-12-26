@@ -3,7 +3,10 @@ import {
   Row, Select, Skeleton, Stack, Text, plugin, read, set, type PanelContext
 } from 'orca'
 import { INTERVALS, type Meter, type Reading, type Snapshot } from './protocol.ts'
-import { amount, availabilityLabel, balance, chinaTime, issueText, percent, tone, usable, newerRelease } from './display.ts'
+import {
+  amount, availabilityLabel, balance, chinaTime, creditPackage, exhaustedBudget, issueText,
+  newerRelease, percent, snapshotAge, tone, usable
+} from './display.ts'
 
 const snapshot = atom<Snapshot | null>(null)
 const busy = atom(false)
@@ -59,7 +62,9 @@ function MeterRow({ item }: { item: Meter }) {
   )
 }
 
-function Service({ data, school, versions }: { data: Reading | null; school: boolean; versions?: Snapshot['versions'] }) {
+function Service({ data, school, versions, checkedAt }: {
+  data: Reading | null; school: boolean; versions?: Snapshot['versions']; checkedAt: number | null
+}) {
   const label = school ? '词元计划' : 'Qoder CN'
   const problem = data?.issue
   const blocked = data?.exceeded || problem === 'blocked'
@@ -68,8 +73,10 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
     : school ? '中国科大' : (data?.plan ?? 'Credits')
   const rate = (key: 'rpm' | 'tpm' | 'parallel') => data?.unlimited?.includes(key) ? '不限' : data?.[key] ?? '—'
   const rates = data?.rpm !== undefined ? 'RPM ' + rate('rpm') + ' · TPM ' + rate('tpm') + ' · 并发 ' + rate('parallel') : ''
-  const hasExtra = data?.meters.some(m => m.kind !== 'plan' && usable(m) && (m.remaining ?? 0) > 0)
+  const exhausted = school && data && exhaustedBudget(data, checkedAt)
+  const extra = !school && data ? creditPackage(data) : undefined
   const planFull = data?.meters.some(m => m.kind === 'plan' && usable(m) && m.remaining !== null && m.remaining <= 0 && (m.limit ?? 0) > 0)
+  const age = school && data?.updatedAt ? snapshotAge(data.updatedAt, checkedAt) : ''
   return (
     <Card>
       <Stack gap="sm">
@@ -80,11 +87,17 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
         {!data && <Skeleton lines={3} label={'正在查询' + label} />}
         {problem && (
           <Callout tone={blocked ? 'danger' : 'warning'} icon="warning"
-            title={data?.cached ? '正在重试' : problem === 'login' ? '需要登录' : school ? '平台状态' : '客户端状态'}>
-            <Text size="sm">{issueText(problem, school)}</Text>
+            title={data?.cached ? '等待重试' : problem === 'login' ? '需要登录' : school ? '平台状态' : '客户端状态'}>
+            <Text size="sm">{school && problem === 'busy' && data?.retryAt
+              ? '学校繁忙或限流，将自动重试。等待期间仍可刷新 Qoder。' : issueText(problem, school)}</Text>
             {data?.cached && data.validAt && <Text size="xs">上次有效查询 {chinaTime(data.validAt, true)} · 以下为缓存</Text>}
             {data?.retryAt && <Text size="xs">下次尝试 {chinaTime(data.retryAt, false, true)}</Text>}
           </Callout>
+        )}
+        {exhausted && <Text size="sm" tone="danger" weight="semibold">{exhausted.detail}</Text>}
+        {!school && data?.exceeded && <Text tone="danger" size="sm">账号可用额度已耗尽</Text>}
+        {planFull && extra && extra.remaining !== null && extra.remaining > 0 && (
+          <Text size="sm" tone="warning">{'套餐已用完，' + extra.label + '剩余 ' + amount(extra.remaining)}</Text>
         )}
         {data && data.meters.length > 0 && (
           <Text muted size="xs">{school ? '已用 / 预算上限' : '已用 / 总额 · Credits'}</Text>
@@ -100,6 +113,7 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
           <Stack gap="xs">
             {rates && <Text muted size="xs">{rates}</Text>}
             <Text size="xs" muted>平台快照 {data.updatedAt ? chinaTime(data.updatedAt, true) : '未提供'}</Text>
+            {age && <Text size="xs" muted>{age}</Text>}
             {versions && (
               <Text size="xs" muted>
                 词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}{newerRelease(versions) ? ' · 可更新' : ''}
@@ -109,10 +123,6 @@ function Service({ data, school, versions }: { data: Reading | null; school: boo
         )}
         {!school && data && (
           <Stack gap="xs">
-            {data.exceeded && <Text tone="danger" size="sm">账号可用额度已耗尽</Text>}
-            {!data.exceeded && planFull && hasExtra && (
-              <Text size="sm" tone="warning">套餐已用完，资源包仍有余额</Text>
-            )}
             {data.overall != null && (data.meters.length !== 1 || data.meters[0].percent !== data.overall) && (
               <Text size="sm">账号已用 {percent(data.overall)}</Text>
             )}
@@ -143,8 +153,8 @@ export default function Panel() {
       {lost && <Callout tone="warning" icon="warning">
         <Text>无法连接插件，数据可能已过期。请刷新或重启插件。</Text>
       </Callout>}
-      {(!lost || data) && <Service school data={data?.tokenworks ?? null} versions={data?.versions} />}
-      {(!lost || data) && <Service school={false} data={data?.qoder ?? null} />}
+      {(!lost || data) && <Service school data={data?.tokenworks ?? null} versions={data?.versions} checkedAt={data?.checkedAt ?? null} />}
+      {(!lost || data) && <Service school={false} data={data?.qoder ?? null} checkedAt={data?.checkedAt ?? null} />}
       <Stack gap="xs">
         <Select label="自动刷新" options={choices} value={String(data?.interval ?? 1)}
           disabled={!data || loading}

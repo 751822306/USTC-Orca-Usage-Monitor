@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { parseTokenWorks, parseQoder } from './parse.ts'
 import { sessionAccess } from './tokenworks.ts'
 import { quotaReply } from './qoder.ts'
-import { amount, binding, chinaTime, percent, statusItem, newerRelease } from './display.ts'
+import { amount, binding, chinaTime, percent, snapshotAge, statusItem, newerRelease } from './display.ts'
 import { failure, type Snapshot } from './protocol.ts'
 
 const now = Date.parse('2026-01-01T00:00:00Z')
@@ -186,4 +186,44 @@ test('the public release hint compares versions numerically and never guesses mi
   assert.equal(newerRelease({ installed: '1.3.1', latest: '1.2.10' }), false)
   assert.equal(newerRelease({ installed: '2.0.1', latest: '2.0.1' }), false)
   assert.equal(newerRelease({ installed: null, latest: '2.0.1' }), false)
+})
+
+test('available balances outrank exhausted packages without summing or inferring account exhaustion', () => {
+  const userQuota = { total: 20, used: 20 }
+  const orgResourcePackage = { cap: 50, used: 50, available: true }
+  const item = (fields: object) => statusItem({ qoder: parseQoder({ userQuota, orgResourcePackage, ...fields }, now),
+    tokenworks: null, checkedAt: now, interval: 1, refreshing: false })
+  assert.match(item({ addOnQuota: { remaining: 5 } }).text, /套餐 100% · 加购余 5$/)
+  assert.match(item({ addOnQuota: { total: 20, used: 5, expiresAt: now } }).text, /套餐 100% · 组织 100%$/)
+  assert.match(item({ addOnQuota: { remaining: 0 }, dedicatedResourcePackages: [
+    { remaining: 4, available: false }, { total: 50, used: 2 }
+  ] }).text, /专属 4%$/)
+  assert.match(item({ orgResourcePackage: { ...orgResourcePackage, used: 10 },
+    addOnQuota: { remaining: 100 } }).text, /组织 20%$/)
+  assert.match(item({ isQuotaExceeded: true, addOnQuota: { remaining: 10 } }).text, /Qoder 已耗尽$/)
+})
+
+test('budget recheck ignores unrelated later resets and never extrapolates from stale or unknown balances', () => {
+  const full = { budget_duration: '1h', current_spend: 5, max_budget: 5, reset_at: now + 60_000 }
+  const open = { budget_duration: '1d', current_spend: 1, max_budget: 40, reset_at: now + 600_000 }
+  const item = (rows: object[], flags = {}) => statusItem({
+    tokenworks: parseTokenWorks({ ...flags, key: { budget_windows: rows } }, now),
+    qoder: null, checkedAt: now, interval: 1, refreshing: false
+  })
+  assert.match(item([open, full]).tooltip, /08:01 后复查/)
+  assert.match(item([{ ...full, reset_at: now + 86_400_001 }]).tooltip, /01-02 08:00:01 后复查/)
+  assert.match(item([{ ...full, reset_at: '2027-01-01T00:00:00Z' }]).tooltip, /2027-01-01 08:00 后复查/)
+  assert.ok(!item([full], { freshness: 'stale' }).tooltip.includes('后复查'))
+  assert.ok(!item([{ ...full, current_spend: null }]).tooltip.includes('后复查'))
+  assert.ok(!item([{ ...full, reset_at: now }]).tooltip.includes('后复查'))
+  assert.ok(!item([{ ...full, max_budget: 0 }]).tooltip.includes('后复查'))
+})
+
+test('snapshot age uses the local check and never reports a negative age', () => {
+  assert.equal(snapshotAge(now, null), '')
+  assert.equal(snapshotAge(now + 1, now), '平台时间晚于本机查询')
+  assert.match(snapshotAge(now, now + 59_999), /不到 1 分钟/)
+  assert.match(snapshotAge(now, now + 60_000), /早 1 分钟/)
+  assert.match(snapshotAge(now, now + 3_660_000), /早 1 小时 1 分钟/)
+  assert.match(snapshotAge(now, now + 172_800_000), /早 2 天以上/)
 })

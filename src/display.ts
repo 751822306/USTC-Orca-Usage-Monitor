@@ -56,6 +56,40 @@ export function binding(meters: Meter[]): Meter | undefined {
   return meters.filter(m => m.remaining !== null && m.limit !== null && m.limit > 0).sort((a, b) => a.remaining! - b.remaining!)[0]
 }
 
+// The first rollover need not release every constraint. Give a time to recheck, never a guarantee.
+export function exhaustedBudget(data: Reading, checkedAt: number | null) {
+  if (data.cached || data.issue || checkedAt === null) return
+  const full = data.meters.filter(m => m.kind === 'window' && m.limit !== null && m.limit > 0 &&
+    m.remaining !== null && m.remaining <= 0)
+  const resets = full.flatMap(m => m.until === null ? [] : [m.until])
+  if (!full.length || resets.some(at => at <= checkedAt)) return
+  let when = full.length === 1 ? '重置时间未提供' : '重置时间不全'
+  if (resets.length === full.length) {
+    const last = Math.ceil(Math.max(...resets) / 1000) * 1000
+    const time = chinaTime(last, true, last % 60_000 !== 0)
+    const checked = chinaTime(checkedAt, true)
+    const sameDay = time.slice(0, 10) === checked.slice(0, 10)
+    const sameYear = time.slice(0, 4) === checked.slice(0, 4)
+    when = time.slice(sameDay ? 11 : sameYear ? 5 : 0) + ' 后复查'
+  }
+  return {
+    short: (full.length === 1 ? full[0].label : full.length + '档') + '用尽',
+    detail: full.length + ' 档已用尽，' + when
+  }
+}
+
+// Relative to the displayed check, so changing the refresh interval cannot age a snapshot by itself.
+export function snapshotAge(updatedAt: number, checkedAt: number | null): string {
+  if (checkedAt === null) return ''
+  const elapsed = checkedAt - updatedAt
+  if (elapsed < 0) return '平台时间晚于本机查询'
+  const minutes = Math.floor(elapsed / 60_000)
+  if (!minutes) return '与本机查询相差不到 1 分钟'
+  if (minutes < 60) return '比本机查询早 ' + minutes + ' 分钟'
+  if (minutes >= 1440) return '比本机查询早 ' + Math.floor(minutes / 1440) + ' 天以上'
+  return '比本机查询早 ' + Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分钟'
+}
+
 export function tone(used: number | null) {
   if (used === null) return 'neutral'
   if (used >= 95) return 'danger'
@@ -82,32 +116,54 @@ export function newerRelease(versions: Snapshot['versions']): boolean {
   return false
 }
 
+// A full shared pool must not hide a usable purchased or dedicated package.
+export function creditPackage(q: Reading): Meter | undefined {
+  if (q.exceeded) return
+  const extras = q.meters.filter(m => m.kind !== 'plan' && m.kind !== 'window' && usable(m) &&
+    (m.percent !== null || m.remaining !== null))
+  const positive = extras.filter(m => m.remaining !== null && m.remaining > 0)
+  const choices = positive.length ? positive : extras
+  return choices.find(m => m.kind === 'org') ?? choices[0]
+}
+
+function creditText(m: Meter, label: string): string {
+  if (m.percent !== null) return (label ? label + ' ' : '') + percent(m.percent)
+  if (m.remaining === null) return ''
+  return (label || '套餐') + (m.remaining < 0 ? balance(m) : '余 ' + amount(m.remaining))
+}
+
 function separateCredits(q: Reading | null): string {
   if (!q) return '…'
   if (q.exceeded) return '已耗尽'
   const plan = q.meters.find(m => m.kind === 'plan' && m.available !== false)
-  const extra = q.meters.find(m => m.kind === 'org' && m.available === true && m.percent !== null)
-    ?? q.meters.find(m => m.kind !== 'plan' && m.kind !== 'org' && m.available !== false && m.percent !== null)
-  const parts = []
-  if (plan?.percent != null) parts.push((q.meters.length > 1 ? '套餐 ' : '') + percent(plan.percent))
-  if (extra) parts.push((extra.kind === 'org' ? '组织 ' : extra.kind === 'addon' ? '加购 ' : '专属 ') + percent(extra.percent))
-  return parts.join(' · ') || (q.overall != null ? '总计 ' + percent(q.overall) : shortIssue(q))
+  const extra = creditPackage(q)
+  const parts = [
+    plan && creditText(plan, q.meters.length > 1 ? '套餐' : ''),
+    extra && creditText(extra, extra.kind === 'org' ? '组织' : extra.kind === 'addon' ? '加购' : '专属')
+  ]
+  return parts.filter(Boolean).join(' · ') || (q.overall != null ? '总计 ' + percent(q.overall) : shortIssue(q))
 }
 
 export function statusItem(state: Snapshot) {
   const { tokenworks: tw, qoder: q } = state
   const main = binding(tw?.meters ?? [])
+  const exhausted = tw && exhaustedBudget(tw, state.checkedAt)
   const school = tw?.cached ? '缓存' : !tw || tw.issue ? shortIssue(tw)
-    : main ? main.label + ' ' + percent(main.percent) : '未提供'
+    : exhausted ? exhausted.short : main ? main.label + ' ' + percent(main.percent) : '未提供'
   const text = '词元 ' + school + ' | Qoder ' + separateCredits(q)
   const lines = ['已用比例 · 点击查看详情']
+  if (exhausted) lines.push('词元　' + exhausted.detail)
   for (const [name, data] of [['词元', tw], ['Qoder CN', q]] as const) {
     if (!data) continue
     if (data.issue) lines.push(name + '　' + issueText(data.issue, name === '词元'))
     if (data.updatedAt) lines.push((data.cached ? '缓存快照 ' : '平台快照 ') + chinaTime(data.updatedAt))
     if (data.retryAt) lines.push('下次尝试 ' + chinaTime(data.retryAt, false, true))
-    if (data.meters.length) lines.push(name + '　' + data.meters.map(m =>
-      m.label + availabilityLabel(m) + (m.available === false ? '' : ' ' + percent(m.percent))).join(' / '))
+    if (data.meters.length) lines.push(name + '　' + data.meters.map(m => {
+      const label = m.label + availabilityLabel(m)
+      if (m.available === false) return label
+      const value = m.percent === null && m.remaining !== null ? balance(m) : percent(m.percent)
+      return label + ' ' + value
+    }).join(' / '))
   }
   if (state.checkedAt) lines.push('本机查询 ' + chinaTime(state.checkedAt) + ' · 每 ' + state.interval + ' 分钟')
   const danger = tw?.issue === 'blocked' || (!tw?.cached && main?.remaining != null && main.remaining <= 0) || q?.exceeded

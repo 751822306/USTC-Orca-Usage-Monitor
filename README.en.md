@@ -41,15 +41,16 @@ Check the identifier with `orca plugin list --json`. Orca derives the publisher 
 
 USTC [updates usage snapshots about once a minute](https://tokenworks.ustc.edu.cn/releases/0.3.2.html). If the gateway rejects a request for insufficient budget, its live count takes precedence. Amounts use the platform's units without assuming a currency.
 
-- **USTC windows** show spend, limit, remaining budget and the next reset. Equal durations with compatible limits and resets merge conservatively. Conflicting limits or resets stay separate. Windows can count the same transaction. Do not sum them or convert budget units directly to tokens. The status bar shows the percentage used for the valid window with the smallest known balance. A partial snapshot shows 同步中 (syncing).
+- **USTC windows** show spend, limit, remaining budget and the next reset. Equal durations with compatible limits and resets merge conservatively. Conflicting limits or resets stay separate. Windows can count the same transaction. Do not sum them or convert budget units directly to tokens. The status bar normally shows the percentage used for the valid window with the smallest known balance. A partial snapshot shows 同步中 (syncing).
+- **When to check again** Multiple exhausted windows can restrict usage even after the first resets. The panel keeps all reset times and suggests checking after the last exhausted window resets. It flags missing reset times and skips predictions for cached readings. The gateway determines actual availability.
 - **Rate limits** show requests per minute (RPM), tokens per minute (TPM) and concurrent requests. 不限 means explicitly unlimited. A dash means unknown. Zero and overspend have distinct displays. An explicitly empty window list clears old tiers. Invalid or elapsed reset times hide the affected amounts until the next valid snapshot. Unknown percentages have no progress bar.
-- **Qoder CN** separates plan, add-on, shared organization and dedicated Credits. The status bar prioritizes the plan and a confirmed available organization package. Other members may spend shared Credits. A full plan can coexist with available packages. Only `isQuotaExceeded: true` marks the whole account exhausted. Packages can expire separately. Unknown shared availability is marked. Session spend is never used to infer the balance.
+- **Qoder CN** separates plan, add-on, shared organization and dedicated Credits. The status bar keeps the plan visible and favors available packages with a positive balance. An add-on or dedicated package can appear when the shared pool is empty. 余 marks a remaining amount when no percentage is known. Other members may spend shared Credits. Only `isQuotaExceeded: true` marks the whole account exhausted. Packages can expire separately. Unknown shared availability is marked. Session spend is never used to infer the balance.
 
 ![Pending windows, retries, retained readings and a login prompt in the light sidebar](assets/light.png)
 
 ## Refresh and troubleshooting
 
-The default interval is one minute. Select 3, 5 or 10 minutes for the current worker session. A restart restores the default. The clients are queried independently with overlapping polls coalesced. A successful USTC result stays in memory for at least 60 seconds. Manual refresh respects that cache and server waits, while querying Qoder CN again. The platform timestamp comes from USTC. The local time marks the end of the latest check.
+The default interval is one minute. Select 3, 5 or 10 minutes for the current worker session. A restart restores the default. The clients are queried independently with overlapping polls coalesced. A successful USTC result stays in memory for at least 60 seconds. Manual refresh respects that cache and server waits, while querying Qoder CN again. The panel shows the difference between the USTC snapshot time and the end of the latest local check. This age updates on each check.
 
 | Symptom | Action |
 | --- | --- |
