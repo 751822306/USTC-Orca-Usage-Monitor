@@ -11,11 +11,25 @@ const MAX_BYTES = 256 * 1024
 
 // DSH writes a JSON session as a quoted scalar. Read that exact ref only. Do not
 // load YAML tags, evaluate user paths/URLs, refresh a token or write back to DSH.
-export function sessionAccess(text: string, now = Date.now()): string | null {
+function sessionState(text: string, now: number) {
+  const unreadable = { issue: 'authRead' } as const
   try {
-    const lines = text.split(/\r?\n/).filter(line => /^\s*DSH_OIDC_USTC_SESSION\s*:/.test(line))
-    if (lines.length !== 1) return null
-    const raw = lines[0].slice(lines[0].indexOf(':') + 1).trim().replace(/,\s*$/, '')
+    const lines = text.split(/\r?\n/)
+    const indices = lines.flatMap((line, i) => /^\s*DSH_OIDC_USTC_SESSION\s*:/.test(line) ? [i] : [])
+    if (!indices.length) return { issue: 'authPending' } as const
+    if (indices.length !== 1) return unreadable
+    const line = lines[indices[0]]
+    const indent = line.search(/\S/)
+    let raw = line.slice(line.indexOf(':') + 1).trim().replace(/,\s*$/, '')
+    // The desktop YAML writer can fold a quoted scalar at a space or escape
+    // the break inside a double-quoted string. Never absorb a sibling ref.
+    if (raw.startsWith("'") || raw.startsWith('"')) {
+      for (let i = indices[0] + 1; !raw.endsWith(raw[0]) && i < lines.length; i++) {
+        if (lines[i].search(/\S/) <= indent || raw.length > MAX_BYTES) return unreadable
+        const escaped = raw[0] === '"' && (raw.match(/\\+$/)?.[0].length ?? 0) % 2 === 1
+        raw = (escaped ? raw.slice(0, -1) : raw + ' ') + lines[i].trim()
+      }
+    }
     const json = raw.startsWith("'") && raw.endsWith("'") ? raw.slice(1, -1).replaceAll("''", "'")
       : raw.startsWith('"') ? JSON.parse(raw) : raw
     const session = JSON.parse(json)
@@ -23,12 +37,17 @@ export function sessionAccess(text: string, now = Date.now()): string | null {
         !session.clientId || !isObject(session.identity) || typeof session.identity.sub !== 'string' ||
         'resourceBinding' in session || 'runtimeCredentialHash' in session ||
         typeof session.expiresAt !== 'number' || !Number.isFinite(session.expiresAt) ||
-        session.expiresAt * 1000 <= now || typeof session.accessToken !== 'string' ||
-        !/^[\x21-\x7e]{1,16384}$/.test(session.accessToken)) return null
-    return session.accessToken
+        typeof session.accessToken !== 'string' || !/^[\x21-\x7e]{1,16384}$/.test(session.accessToken)) return unreadable
+    if (session.expiresAt * 1000 <= now) return { issue: 'authExpired' } as const
+    return { access: session.accessToken }
   } catch {
-    return null
+    return unreadable
   }
+}
+
+export function sessionAccess(text: string, now = Date.now()): string | null {
+  const state = sessionState(text, now)
+  return state.issue ? null : state.access
 }
 
 async function productAgent(): Promise<string | null> {
@@ -77,7 +96,7 @@ export async function readUsage(response: Response): Promise<Reading> {
     result = parseTokenWorks(await readBody(response, MAX_BYTES))
   } else if (response.status === 401 || response.status === 403) {
     await response.body?.cancel().catch(() => {})
-    result = failure('login')
+    result = failure(response.status === 401 ? 'login' : 'forbidden')
   } else {
     const body = await readBody(response, 16 * 1024).catch(() => null)
     const code = isObject(body) ? body.error : null
@@ -96,20 +115,30 @@ function loginFile() {
 
 // Invalidate in-memory readings on sign-out or replacement, without caching a credential.
 export async function loginRevision() {
-  return stat(loginFile()).then(s => [s.ino, s.ctimeMs, s.mtimeMs, s.size].join(':'), () => null)
+  try {
+    const s = await stat(loginFile())
+    return [s.ino, s.ctimeMs, s.mtimeMs, s.size].join(':')
+  } catch (error) {
+    if (isObject(error) && error.code === 'ENOENT') return null
+    throw new Error('authRead')
+  }
 }
 
 export async function queryTokenWorks(signal: AbortSignal): Promise<Reading> {
-  const access = await readFile(loginFile(), { encoding: 'utf8', signal })
-    .then(text => sessionAccess(text), () => null)
-  if (!access) return failure('login')
+  let session
+  try {
+    session = sessionState(await readFile(loginFile(), { encoding: 'utf8', signal }), Date.now())
+  } catch (error) {
+    return failure(isObject(error) && error.code === 'ENOENT' ? 'authPending' : 'authRead')
+  }
+  if (session.issue) return failure(session.issue)
   const product = await productAgent()
   const timeout = AbortSignal.timeout(15_000)
   try {
     const response = await fetch(ENDPOINT, {
       method: 'GET', redirect: 'error', cache: 'no-store',
       headers: {
-        accept: 'application/json', authorization: 'Bearer ' + access,
+        accept: 'application/json', authorization: 'Bearer ' + session.access,
         ...(product ? { 'user-agent': product } : {})
       },
       signal: AbortSignal.any([signal, timeout])

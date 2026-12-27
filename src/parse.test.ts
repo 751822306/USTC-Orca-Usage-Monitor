@@ -70,6 +70,21 @@ test('only an unexpired USTC DSH ref is eligible and duplicate refs are rejected
   assert.equal(sessionAccess('invalid yaml', now), null)
 })
 
+test('desktop YAML may fold a quoted JSON session, but not into another reference', () => {
+  const json = JSON.stringify({
+    issuer: 'https://id.ustc.edu.cn/oidc', clientId: 'test', identity: { sub: 'unit test' },
+    accessToken: String(now), expiresAt: now / 1000 + 60
+  })
+  const ref = 'version: 1\nrefs:\n  DSH_OIDC_USTC_SESSION: '
+  const folded = "'" + json.replace('unit test', 'unit\n    test') + "'"
+  const escaped = JSON.stringify(json).replace('unit test', 'un\\\n    it test')
+  assert.equal(sessionAccess(ref + folded, now), String(now))
+  assert.equal(sessionAccess(ref + escaped, now), String(now))
+  assert.equal(sessionAccess(ref + folded, now + 60_000), null)
+  assert.equal(sessionAccess(ref + folded.replace('    test', '  test'), now), null)
+  assert.equal(sessionAccess(ref + folded + '\n' + ref + escaped, now), null)
+})
+
 test('Qoder keeps plan, purchased, organization and dedicated quotas separate', () => {
   const data = parseQoder({
     userId: 'private', userType: 'teams', totalUsagePercentage: 100, isQuotaExceeded: false,
@@ -85,7 +100,7 @@ test('Qoder keeps plan, purchased, organization and dedicated quotas separate', 
   assert.ok(!JSON.stringify(data).includes('private'))
   const state: Snapshot = { tokenworks: failure('login'), qoder: data, interval: 1, checkedAt: now, refreshing: false }
   const status = statusItem(state)
-  assert.match(status.text, /词元 待登录.*Qoder 套餐 100% · 组织 93%/)
+  assert.match(status.text, /词元 授权被拒.*Qoder 套餐 100% · 组织 93%/)
   assert.equal(status.tone, 'warning')
   assert.equal(statusItem({ ...state, qoder: { ...data, exceeded: true } }).tone, 'danger')
 })

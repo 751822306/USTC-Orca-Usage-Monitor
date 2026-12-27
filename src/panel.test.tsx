@@ -3,7 +3,69 @@ import * as panel from './panel.tsx'
 import { example, demos } from './panel.check.ts'
 import { statusItem } from './display.ts'
 import { parseQoder } from './parse.ts'
-import { failure, type Snapshot } from './protocol.ts'
+import { failure, type LaunchResult, type Snapshot } from './protocol.ts'
+
+test('desktop presses and explicit website links are independent of refresh, login and each other', async () => {
+  const launches: string[] = []
+  const host = mockHost({ requests: {
+    'usage.get': demos.expiredSession,
+    'usage.refresh': example(),
+    'usage.launch': client => {
+      launches.push(client)
+      return client === 'tokenworks' ? 'started' : 'unverified'
+    }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    assert.ok(view.find({ text: '授权过期' }))
+    assert.ok(view.find({ text: /左下角账户.*自动复查/ }))
+    assert.equal(view.find({ text: /请打开词元工坊|需要登录/ }), null)
+    assert.deepEqual(launches, [])
+    await view.press({ text: '打开词元工坊' })
+    assert.ok(view.find({ text: /已发送启动请求/ }))
+    await view.press({ text: '打开 Qoder CN' })
+    assert.ok(view.find({ text: /无法确认客户端版本或签名/ }))
+    assert.ok(view.find({ text: '剩余 800' }))
+    assert.deepEqual(host.callsOf('shell.openExternal'), [])
+    await view.press({ text: '刷新' })
+    assert.equal(view.find({ text: '授权过期' }), null)
+    assert.ok(view.find({ text: '15 / 60' }))
+    assert.deepEqual(launches, ['tokenworks', 'qoder-cn'])
+    const links = view.findAll({ type: 'Link' })
+    assert.deepEqual(links.map(link => link.props.href), ['https://tokenworks.ustc.edu.cn/', 'https://qoder.cn/'])
+    assert.deepEqual(links.map(link => link.text), ['打开词元工坊网页', '打开 Qoder CN 网页'])
+    assert.deepEqual(view.refusals, [])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('even a disconnected panel keeps both desktop buttons and manual website choices', async () => {
+  const states: LaunchResult[] = ['missing', 'failed', 'unsupported', 'busy']
+  const host = mockHost({ requests: {
+    'usage.get': () => { throw new Error('private detail') },
+    'usage.launch': () => {
+      if (!states.length) throw new Error('private detail')
+      return states.shift()!
+    }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    assert.ok(view.find({ text: /无法连接插件/ }))
+    assert.ok(view.find({ text: '打开词元工坊' }))
+    for (const text of [/未找到桌面客户端/, /启动失败/, /此环境不支持/, /刚刚已请求打开/, /无法联系插件/]) {
+      await view.press({ text: '打开 Qoder CN' })
+      assert.ok(view.find({ text }))
+      assert.equal(view.findAll({ type: 'Link' }).length, 2)
+      assert.equal(view.find({ text: /private detail|已发送启动请求/ }), null)
+    }
+    assert.deepEqual(host.callsOf('shell.openExternal'), [])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
 
 test('both account views use server values and independent progress bars', async () => {
   const host = mockHost({ requests: { 'usage.get': example() } })
@@ -58,13 +120,13 @@ test('manual refresh, interval changes, and background updates reach the panel',
   } })
   const view = await mount(panel, { host })
   await view.press({ text: '刷新' })
-  assert.ok(view.find({ text: /请打开词元工坊/ }))
+  assert.ok(view.find({ text: /学校拒绝了当前授权/ }))
   assert.ok(view.find({ text: '剩余 800' }))
   await view.select({ label: '自动刷新' }, '5')
   assert.equal(view.valueOf({ label: '自动刷新' }), '5')
   await view.post('usage.changed', { ...example(), qoder: failure('login') })
   assert.ok(view.find({ text: /qoder-cn 中执行/ }))
-  assert.equal(view.find({ text: /请打开词元工坊/ }), null)
+  assert.equal(view.find({ text: /学校拒绝了当前授权/ }), null)
   assert.equal(view.find({ text: '剩余 800' }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
@@ -144,7 +206,7 @@ async function checkLateReply(failed: boolean) {
     const changed = view.post('usage.changed', demos.unavailable)
     release()
     await Promise.all([changed, refresh])
-    assert.ok(view.find({ text: /请打开词元工坊/ }))
+    assert.ok(view.find({ text: /学校拒绝了当前授权/ }))
     assert.equal(view.find({ text: /剩余 800|无法连接插件|late failure/ }), null)
     assert.deepEqual(view.errors, [])
   } finally {
@@ -162,6 +224,11 @@ test('synthetic scenarios render without host refusals or warnings', async () =>
       assert.deepEqual(view.errors, [])
       assert.deepEqual(view.warnings, [])
       assert.deepEqual(view.refusals, [])
+      for (const text of ['打开词元工坊', '打开 Qoder CN']) {
+        assert.equal(view.find({ type: 'Button', text })?.disabled, false)
+      }
+      assert.equal(view.findAll({ type: 'Link', text: /网页/ }).length, 2)
+      assert.ok(!JSON.stringify(view.host.calls).includes('usage.launch'))
       if (name === 'personal') assert.ok(view.find({ text: /可更新/ }))
       if (name === 'partial') assert.ok(view.find({ text: '余额待更新' }))
       if (name === 'schoolOffline') assert.ok(view.find({ text: '剩余 800' }))

@@ -1,8 +1,11 @@
 // Only this small, sanitized data model crosses the worker/panel boundary.
 export const INTERVALS = [1, 3, 5, 10] as const
 export type Interval = typeof INTERVALS[number]
+export type DesktopClient = 'tokenworks' | 'qoder-cn'
+export type LaunchResult = 'started' | 'missing' | 'unverified' | 'unsupported' | 'failed' | 'busy'
 export type Issue = 'login' | 'missing' | 'timeout' | 'network' | 'busy' | 'unsupported'
   | 'unavailable' | 'invalid' | 'blocked' | 'syncing'
+  | 'authPending' | 'authRead' | 'authExpired' | 'forbidden'
 
 export type Meter = {
   kind: 'window' | 'plan' | 'addon' | 'org' | 'dedicated'
@@ -53,6 +56,7 @@ declare module 'orca' {
     'usage.get': { output: Snapshot }
     'usage.refresh': { output: Snapshot }
     'usage.interval': { input: { minutes: number }; output: Snapshot }
+    'usage.launch': { input: DesktopClient; output: LaunchResult }
   }
   interface PluginPanelEvents {
     'usage.changed': Snapshot

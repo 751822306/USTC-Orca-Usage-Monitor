@@ -27,7 +27,11 @@ export function balance(meter: Meter): string {
 
 export function issueText(issue: Issue, school: boolean): string {
   switch (issue) {
-    case 'login': return school ? '请打开词元工坊，确认已登录学校账号后刷新。' : '请在 qoder-cn 中执行 /login 后刷新。'
+    case 'login': return school ? '学校拒绝了当前授权（401）。请在词元工坊查看剩余用量，按客户端提示登录后刷新。' : '请在 qoder-cn 中执行 /login 后刷新。'
+    case 'authPending': return '本地授权尚未就绪。请在词元工坊左下角点账户，查看剩余用量。稍后将自动重试，也可手动刷新。'
+    case 'authRead': return '无法读取或识别本地授权。请确认词元工坊和 Orca 使用同一 Windows 用户，再刷新。'
+    case 'authExpired': return '本地访问授权已过期。请点词元工坊左下角账户，查看剩余用量，仅在客户端提示时登录。30 秒内自动复查，也可手动刷新。'
+    case 'forbidden': return '学校拒绝访问用量（403）。请在词元工坊核对学校服务权限，再刷新。'
     case 'missing': return '未找到 Qoder CN CLI，请检查 qoder-cn 安装。'
     case 'blocked': return '学校模型凭据已停用，请在词元工坊检查账号状态。'
     case 'syncing': return '平台快照待更新，暂时无法确定的用量显示为横线。'
@@ -43,6 +47,10 @@ export function issueText(issue: Issue, school: boolean): string {
 function shortIssue(data: Reading | null): string {
   if (!data) return '…'
   if (data.issue === 'login') return '待登录'
+  if (data.issue === 'authPending') return '待就绪'
+  if (data.issue === 'authRead') return '读取失败'
+  if (data.issue === 'authExpired') return '授权过期'
+  if (data.issue === 'forbidden') return '权限受限'
   if (data.issue === 'blocked') return '停用'
   if (data.issue === 'syncing') return '同步中'
   if (data.issue === 'busy') return '繁忙'
@@ -148,7 +156,7 @@ export function statusItem(state: Snapshot) {
   const { tokenworks: tw, qoder: q } = state
   const main = binding(tw?.meters ?? [])
   const exhausted = tw && exhaustedBudget(tw, state.checkedAt)
-  const school = tw?.cached ? '缓存' : !tw || tw.issue ? shortIssue(tw)
+  const school = tw?.cached ? '缓存' : tw?.issue === 'login' ? '授权被拒' : !tw || tw.issue ? shortIssue(tw)
     : exhausted ? exhausted.short : main ? main.label + ' ' + percent(main.percent) : '未提供'
   const text = '词元 ' + school + ' | Qoder ' + separateCredits(q)
   const lines = ['已用比例 · 点击查看详情']

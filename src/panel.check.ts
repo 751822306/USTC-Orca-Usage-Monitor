@@ -87,6 +87,9 @@ export const demos = {
       addOnQuota: { total: 500, used: 20 } }, stamp)
   },
   schoolOffline: { ...example(), tokenworks: failure('login') },
+  waiting: { ...example(), checkedAt: null, refreshing: true, tokenworks: null, qoder: null },
+  expiredSession: { ...example(), tokenworks: failure('authExpired'), versions: { installed: '0.3.3', latest: '0.3.3' } },
+  starting: { ...example(), tokenworks: failure('authPending'), qoder: failure('missing') },
   rollover: {
     ...example(), refreshing: true,
     tokenworks: parseTokenWorks({ key: { budget_windows: [

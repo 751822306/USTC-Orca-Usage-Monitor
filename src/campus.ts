@@ -32,18 +32,32 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
 
   function next(interval: number) {
     if (!previous) return 0
+    // A local session can become ready independently of the selected network
+    // interval. A missing or expired session never sends an HTTP request.
+    if (previous.issue === 'authPending' || previous.issue === 'authRead' || previous.issue === 'authExpired') {
+      return Math.max(allowed, checked + 30_000)
+    }
     const due = previous.retryAt ?? (previous.issue === 'syncing'
       ? allowed : Math.max(allowed, checked + interval * MINUTE))
     return previous.meters.reduce((soonest, m) => Math.min(soonest, m.until ?? Infinity), due)
   }
 
+  function notReady(issue: 'authRead' | 'authPending') {
+    reset(null)
+    checked = now()
+    return previous = failure(issue)
+  }
+
   async function read(signal: AbortSignal): Promise<Reading> {
     if (revision) {
-      const current = await revision()
-      if (current !== scope || current === null) reset(current)
-      if (!current) {
+      let current
+      try { current = await revision() } catch { return notReady('authRead') }
+      if (!current) return notReady('authPending')
+      if (current !== scope) reset(current)
+      if (previous?.issue === 'authExpired') {
+        // Only the official client can renew it. Recheck file metadata, not its contents.
         checked = now()
-        return previous = failure('login')
+        return previous
       }
     }
     if (previous && now() < allowed) return previous = expireWindows(previous, now())
@@ -54,13 +68,15 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
     } catch (error) {
       result = failure(error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'unavailable')
     }
-    if (revision && await revision() !== scope) {
-      reset(null)
-      result = failure('login')
+    if (revision) {
+      try {
+        if (await revision() !== scope) return notReady('authPending')
+      } catch { return notReady('authRead') }
     }
     checked = now()
     const hint = result.retryAfterMs ?? 0
-    if (result.issue === 'login' || result.issue === 'blocked') {
+    if (result.issue === 'login' || result.issue === 'blocked' || result.issue === 'forbidden' ||
+        result.issue === 'authPending' || result.issue === 'authRead' || result.issue === 'authExpired') {
       lastGood = undefined
       failures = 0
       allowed = checked + hint

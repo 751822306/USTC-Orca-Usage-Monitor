@@ -7,6 +7,7 @@ import { campusSync, expireWindows } from './campus.ts'
 import { installedVersion, latestVersion } from './releases.ts'
 import { queryQoder } from './qoder.ts'
 import { statusItem } from './display.ts'
+import { desktopHandler, launchDesktop } from './desktop.ts'
 import { INTERVALS, failure, type Reading, type Snapshot } from './protocol.ts'
 
 const PUBLISHED = '751822306.cn-usage-monitor'
@@ -46,6 +47,7 @@ type Services = {
   tokenworks: Source
   qoder: Source
   open: typeof openPanel
+  launch: typeof launchDesktop
   revision?: typeof loginRevision
   versions?: (signal: AbortSignal) => Promise<Snapshot['versions']>
 }
@@ -154,6 +156,7 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
 
   orca.panels.handle('usage.get', () => state.checkedAt === null ? refresh() : current())
   orca.panels.handle('usage.refresh', () => refresh())
+  orca.panels.handle('usage.launch', desktopHandler(services.launch))
   orca.panels.handle('usage.interval', async input => {
     const interval = INTERVALS.find(value => value === input?.minutes)
     if (interval && state.interval !== interval) {
@@ -176,7 +179,7 @@ let dispose: (() => void) | undefined
 
 export default function activate(orca: OrcaWorkerApi) {
   dispose = attach(orca, {
-    tokenworks: queryTokenWorks, revision: loginRevision, qoder: queryQoder, open: openPanel,
+    tokenworks: queryTokenWorks, revision: loginRevision, qoder: queryQoder, open: openPanel, launch: launchDesktop,
     versions: async signal => {
       const [installed, latest] = await Promise.all([installedVersion(), latestVersion(signal)])
       return { installed, latest }

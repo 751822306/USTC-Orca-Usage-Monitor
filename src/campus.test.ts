@@ -88,7 +88,7 @@ test('a login change, sign-out or access rejection discards any cached data', as
   reply = failure('login')
   assert.deepEqual((await source.read(signal)).meters, [])
   scope = null
-  assert.deepEqual(await source.read(signal), failure('login'))
+  assert.deepEqual(await source.read(signal), failure('authPending'))
 })
 
 test('Retry-After accepts integer seconds or HTTP dates and bounds excessive or invalid hints', async () => {
@@ -162,7 +162,51 @@ test('a session replaced during a fetch discards the entire response', async () 
     revision = 'b'
     return sample('6h')
   }, async () => revision, () => start)
-  assert.deepEqual(await sync.read(signal), failure('login'))
+  assert.deepEqual(await sync.read(signal), failure('authPending'))
+})
+
+test('startup, local access failures and expired grants recover on a new revision without a login loop', async () => {
+  let now = start
+  let scope: string | null = null
+  let attempts = 0
+  const sync = campusSync(async () => {
+    attempts++
+    return scope === 'old' ? failure('authExpired') : sample('2h', now + 120_000)
+  }, async () => {
+    if (scope === 'locked') throw new Error('private diagnostic')
+    return scope
+  }, () => now)
+  assert.deepEqual(await sync.read(signal), failure('authPending'))
+  assert.equal(sync.next(10), now + 30_000)
+  scope = 'locked'
+  assert.deepEqual(await sync.read(signal), failure('authRead'))
+  assert.equal(attempts, 0)
+  scope = 'old'
+  assert.deepEqual(await sync.read(signal), failure('authExpired'))
+  now += 30_000
+  assert.deepEqual(await sync.read(signal), failure('authExpired'))
+  assert.equal(attempts, 1)
+  scope = 'renewed'
+  const current = await sync.read(signal)
+  assert.equal(current.meters[0].remaining, 70)
+  assert.equal(attempts, 2)
+  scope = null
+  assert.deepEqual(await sync.read(signal), failure('authPending'))
+})
+
+test('HTTP denial and an expired authorization discard cached amounts instead of suggesting a network retry', async () => {
+  assert.deepEqual(await readUsage(new Response('denied', { status: 403 })), failure('forbidden'))
+  for (const issue of ['authRead', 'authExpired', 'authPending', 'forbidden'] as const) {
+    let now = start
+    let next = sample('3h')
+    const sync = campusSync(async () => next, undefined, () => now)
+    await sync.read(signal)
+    now += 60_000
+    next = failure(issue)
+    assert.deepEqual(await sync.read(signal), next)
+    next = failure('network')
+    assert.deepEqual((await sync.read(signal)).meters, [])
+  }
 })
 
 test('an explicit empty or unlimited snapshot replaces old tiers and rates, even across a later outage', async () => {

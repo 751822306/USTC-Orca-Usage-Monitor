@@ -2,7 +2,7 @@ import {
   atom, Badge, Button, Callout, Card, Heading, Link, Progress, Separator,
   Row, Select, Skeleton, Stack, Text, plugin, read, set, type PanelContext
 } from 'orca'
-import { INTERVALS, type Meter, type Reading, type Snapshot } from './protocol.ts'
+import { INTERVALS, type DesktopClient, type LaunchResult, type Meter, type Reading, type Snapshot } from './protocol.ts'
 import {
   amount, availabilityLabel, balance, chinaTime, creditPackage, exhaustedBudget, issueText,
   newerRelease, percent, snapshotAge, tone, usable
@@ -12,6 +12,50 @@ const snapshot = atom<Snapshot | null>(null)
 const busy = atom(false)
 const disconnected = atom(false)
 const choices = INTERVALS.map(n => ({ value: String(n), label: '每 ' + n + ' 分钟' }))
+
+type LaunchState = LaunchResult | 'opening' | 'disconnected' | null
+const launchState = { tokenworks: atom<LaunchState>(null), 'qoder-cn': atom<LaunchState>(null) }
+const feedback = {
+  opening: '正在验证桌面客户端…',
+  started: '已发送启动请求，请查看任务栏。',
+  busy: '刚刚已请求打开，请稍候。',
+  missing: '未找到桌面客户端，请从官网安装后重试。',
+  unverified: '无法确认客户端版本或签名。请从开始菜单打开，或从官网修复安装。',
+  unsupported: '此环境不支持启动，请在本机开始菜单中打开。',
+  failed: '启动失败，请从开始菜单打开并检查系统限制。',
+  disconnected: '无法联系插件，请从开始菜单打开，或重启插件后重试。'
+}
+
+async function openClient(client: DesktopClient) {
+  const state = launchState[client]
+  if (read(state) === 'opening') return
+  set(state, 'opening')
+  try {
+    set(state, await plugin.request('usage.launch', client, { timeoutMs: 15_000 }))
+  } catch {
+    set(state, 'disconnected')
+  }
+}
+
+function ClientActions({ school }: { school: boolean }) {
+  const client = school ? 'tokenworks' : 'qoder-cn'
+  const state = read(launchState[client])
+  const label = school ? '词元工坊' : 'Qoder CN'
+  const website = school ? 'https://tokenworks.ustc.edu.cn/' : 'https://qoder.cn/'
+  return (
+    <Stack gap="xs">
+      <Row align="center" justify="between" gap="xs" wrap>
+        <Button variant="outline" size="sm" disabled={state === 'opening'}
+          tooltip={'启动本机桌面客户端 · ' + label} onPress={() => openClient(client)}>
+          {school ? '打开词元工坊' : '打开 Qoder CN'}
+        </Button>
+        <Text size="xs"><Link href={website}>{school ? '打开词元工坊网页' : '打开 Qoder CN 网页'}</Link></Text>
+      </Row>
+      {state && <Text size="sm" tone={state === 'started' || state === 'opening' || state === 'busy'
+        ? 'neutral' : 'warning'}>{feedback[state]}</Text>}
+    </Stack>
+  )
+}
 
 function accept(next: Snapshot) {
   set(snapshot, next)
@@ -67,13 +111,15 @@ function MeterRow({ item }: { item: Meter }) {
   )
 }
 
-function Service({ data, school, versions, checkedAt }: {
-  data: Reading | null; school: boolean; versions?: Snapshot['versions']; checkedAt: number | null
+function Service({ data, school, versions, checkedAt, lost }: {
+  data: Reading | null; school: boolean; versions?: Snapshot['versions']; checkedAt: number | null; lost: boolean
 }) {
   const label = school ? '词元计划' : 'Qoder CN'
   const problem = data?.issue
   const blocked = data?.exceeded || problem === 'blocked'
   const badge = data?.cached ? '上次读数' : blocked ? (school ? '已停用' : '已耗尽')
+    : problem === 'authExpired' ? '授权过期' : problem === 'authPending' ? '待就绪'
+    : problem === 'authRead' ? '读取失败' : problem === 'forbidden' ? '权限受限'
     : problem ? (problem === 'syncing' ? '同步中' : '待检查')
     : school ? '中国科大' : (data?.plan ?? 'Credits')
   const rate = (key: 'rpm' | 'tpm' | 'parallel') => data?.unlimited?.includes(key) ? '不限' : data?.[key] ?? '—'
@@ -89,10 +135,11 @@ function Service({ data, school, versions, checkedAt }: {
           <Heading level={2}>{label}</Heading>
           {data && <Badge tone={blocked ? 'danger' : problem ? 'warning' : 'neutral'}>{badge}</Badge>}
         </Row>
-        {!data && <Skeleton lines={3} label={'正在查询' + label} />}
+        <ClientActions school={school} />
+        {!data && !lost && <Skeleton lines={3} label={'正在查询' + label} />}
         {problem && (
           <Callout tone={blocked ? 'danger' : 'warning'} icon="warning"
-            title={data?.cached ? '等待重试' : problem === 'login' ? '需要登录' : school ? '平台状态' : '客户端状态'}>
+            title={data?.cached ? '等待重试' : problem === 'login' ? (school ? '授权被拒' : '需要登录') : school ? '平台状态' : '客户端状态'}>
             <Text size="sm">{school && problem === 'busy' && data?.retryAt
               ? '学校繁忙或限流，将自动重试。等待期间仍可刷新 Qoder。' : issueText(problem, school)}</Text>
             {data?.cached && data.validAt && <Text size="xs">上次有效查询 {chinaTime(data.validAt, true)} · 以下为缓存</Text>}
@@ -132,7 +179,7 @@ function Service({ data, school, versions, checkedAt }: {
               <Text size="sm">账号已用 {percent(data.overall)}</Text>
             )}
             {data.expiresAt && !data.meters.some(m => m.kind === 'plan' && m.until === data.expiresAt) && <Text size="xs" muted>套餐到期 {chinaTime(data.expiresAt, true)}</Text>}
-            <Text muted size="xs">用量明细可在<Link href="https://qoder.cn/">官网</Link>的 Settings → Usage 查看。</Text>
+            <Text muted size="xs">用量明细见官网 Settings → Usage。</Text>
           </Stack>
         )}
       </Stack>
@@ -158,8 +205,8 @@ export default function Panel() {
       {lost && <Callout tone="warning" icon="warning">
         <Text>无法连接插件，暂时无法确认额度。请刷新或重启插件。</Text>
       </Callout>}
-      {!lost && <Service school data={data?.tokenworks ?? null} versions={data?.versions} checkedAt={data?.checkedAt ?? null} />}
-      {!lost && <Service school={false} data={data?.qoder ?? null} checkedAt={data?.checkedAt ?? null} />}
+      <Service school lost={lost} data={lost ? null : data?.tokenworks ?? null} versions={data?.versions} checkedAt={data?.checkedAt ?? null} />
+      <Service school={false} lost={lost} data={lost ? null : data?.qoder ?? null} checkedAt={data?.checkedAt ?? null} />
       <Stack gap="xs">
         <Select label="自动刷新" options={choices} value={String(data?.interval ?? 1)}
           disabled={!data || lost || loading}

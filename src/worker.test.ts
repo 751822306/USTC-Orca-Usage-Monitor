@@ -11,7 +11,8 @@ function harness(tw: () => Promise<Reading>, qoder: () => Promise<Reading>) {
   const host = mockHost({ capabilities: [], results: { 'statusBar.update': { ok: true } } })
   const module = {
     default(orca: OrcaWorkerApi) {
-      dispose = attach(orca, { tokenworks: tw, qoder, open: async () => { opened++; return undefined } })
+      dispose = attach(orca, { tokenworks: tw, qoder, launch: async () => 'unsupported',
+        open: async () => { opened++; return undefined } })
     },
     deactivate() { dispose() }
   }
@@ -88,6 +89,34 @@ test('deadlines crossed between parsing and publication never reach the panel or
     assert.ok(!bar.includes('后复查'))
     assert.equal(early.qoder.meters[2].available, true)
     assert.equal(early.tokenworks.meters[0].used, 20)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('only the usage panel can request a client and polling never launches either app', async () => {
+  const calls: string[] = []
+  let dispose: () => void
+  const worker = await mountWorker({
+    default(orca: OrcaWorkerApi) {
+      dispose = attach(orca, {
+        tokenworks: async () => ({ meters: [], issue: 'authExpired' }),
+        qoder: async () => ({ meters: [], issue: 'missing' }),
+        open: async () => undefined,
+        launch: async client => { calls.push(client); return 'started' }
+      })
+    },
+    deactivate() { dispose() }
+  }, { host: mockHost({ results: { 'statusBar.update': { ok: true } } }) })
+  try {
+    await worker.request('usage.get')
+    await worker.request('usage.interval', { minutes: 5 })
+    await worker.request('usage.refresh')
+    assert.equal(await worker.request('usage.launch', 'qoder-cn', { panel: 'other' }), 'unsupported')
+    assert.deepEqual(calls, [])
+    assert.equal(await worker.request('usage.launch', 'qoder-cn', { panel: 'usage' }), 'started')
+    assert.deepEqual(calls, ['qoder-cn'])
+    assert.equal((await worker.request('usage.get')).tokenworks?.issue, 'authExpired')
   } finally {
     await worker.deactivate()
   }
