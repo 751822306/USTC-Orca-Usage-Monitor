@@ -20,11 +20,16 @@ function accept(next: Snapshot) {
 
 async function request(load: () => Promise<Snapshot>) {
   if (read(busy)) return
+  const before = read(snapshot)
   set(busy, true)
   try {
-    accept(await load())
+    const reply = await load()
+    const latest = read(snapshot)
+    // A worker event can overtake a request, including a sign-out at the same check time.
+    if (latest === before || (reply.checkedAt ?? 0) > (latest?.checkedAt ?? 0)) accept(reply)
   } catch {
-    set(disconnected, true)
+    const latest = read(snapshot)
+    if (latest === before || latest?.refreshing) set(disconnected, true)
   } finally {
     set(busy, false)
   }
@@ -151,13 +156,13 @@ export default function Panel() {
         </Button>
       </Row>
       {lost && <Callout tone="warning" icon="warning">
-        <Text>无法连接插件，数据可能已过期。请刷新或重启插件。</Text>
+        <Text>无法连接插件，暂时无法确认额度。请刷新或重启插件。</Text>
       </Callout>}
-      {(!lost || data) && <Service school data={data?.tokenworks ?? null} versions={data?.versions} checkedAt={data?.checkedAt ?? null} />}
-      {(!lost || data) && <Service school={false} data={data?.qoder ?? null} checkedAt={data?.checkedAt ?? null} />}
+      {!lost && <Service school data={data?.tokenworks ?? null} versions={data?.versions} checkedAt={data?.checkedAt ?? null} />}
+      {!lost && <Service school={false} data={data?.qoder ?? null} checkedAt={data?.checkedAt ?? null} />}
       <Stack gap="xs">
         <Select label="自动刷新" options={choices} value={String(data?.interval ?? 1)}
-          disabled={!data || loading}
+          disabled={!data || lost || loading}
           onChange={value => request(() => plugin.request('usage.interval', { minutes: Number(value) }))} />
         <Text muted size="xs">插件重启后恢复为每分钟刷新。</Text>
       </Stack>

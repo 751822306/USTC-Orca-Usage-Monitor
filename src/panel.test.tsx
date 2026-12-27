@@ -95,6 +95,66 @@ test('unknown spend has no fake progress, and a failed panel connection can reco
   await view.unmount()
 })
 
+test('a lost worker connection hides old balances and advice until refresh recovers', async () => {
+  let attempts = 0
+  const host = mockHost({ requests: {
+    'usage.get': demos.exhausted,
+    'usage.refresh': () => {
+      if (++attempts === 1) throw new Error('private diagnostic')
+      return example()
+    }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    assert.ok(view.find({ text: /后复查/ }))
+    assert.ok(view.find({ text: /加购包剩余 12/ }))
+    await view.press({ text: '刷新' })
+    assert.ok(view.find({ text: /无法连接插件/ }))
+    assert.equal(view.find({ text: /后复查|剩余|private diagnostic/ }), null)
+    assert.equal(view.findAll({ type: 'Progress' }).length, 0)
+    assert.equal(view.find({ label: '自动刷新' })?.props.disabled, true)
+    await view.press({ text: '刷新' })
+    assert.equal(view.find({ text: /无法连接插件|后复查/ }), null)
+    assert.ok(view.find({ text: /组织资源包剩余 800/ }))
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+async function checkLateReply(failed: boolean) {
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  let started!: () => void
+  const requested = new Promise<void>(resolve => { started = resolve })
+  const host = mockHost({ requests: {
+    'usage.get': example(),
+    'usage.refresh': async () => {
+      started()
+      await delayed
+      if (failed) throw new Error('late failure')
+      return example()
+    }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    const refresh = view.press({ text: '刷新' })
+    await requested
+    const changed = view.post('usage.changed', demos.unavailable)
+    release()
+    await Promise.all([changed, refresh])
+    assert.ok(view.find({ text: /请打开词元工坊/ }))
+    assert.equal(view.find({ text: /剩余 800|无法连接插件|late failure/ }), null)
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+}
+
+test('a late reply cannot restore balances after a login change at the same check time', () => checkLateReply(false))
+test('a late failure cannot hide a completed background update', () => checkLateReply(true))
+
 test('synthetic scenarios render without host refusals or warnings', async () => {
   for (const [name, data] of Object.entries(demos)) {
     const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': data } }) })
@@ -105,6 +165,13 @@ test('synthetic scenarios render without host refusals or warnings', async () =>
       if (name === 'personal') assert.ok(view.find({ text: /可更新/ }))
       if (name === 'partial') assert.ok(view.find({ text: '余额待更新' }))
       if (name === 'schoolOffline') assert.ok(view.find({ text: '剩余 800' }))
+      if (name === 'rollover') {
+        assert.ok(view.find({ text: '刷新中' }))
+        assert.ok(view.find({ text: '余额待更新' }))
+        assert.ok(view.find({ text: '套餐已用完，加购包剩余 15' }))
+        assert.equal(view.find({ text: /后复查|剩余 60/ }), null)
+        assert.ok(view.find({ type: 'Progress', label: '组织资源包已用比例 · 不可用' }))
+      }
     } finally {
       await view.unmount()
     }

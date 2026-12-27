@@ -56,6 +56,8 @@ The default interval is one minute. Select 3, 5 or 10 minutes for the current wo
 | --- | --- |
 | Busy, offline or timed out | A previous valid school reading is labeled as cached. Retry waits use the longer of local backoff and `Retry-After`, bounded to 5 seconds through 10 minutes. Amounts expire at reset. Pending snapshots are checked again after the cache floor. |
 | Sign-in required, disabled or missing | Check each client and refresh. A changed or rejected USTC login or disabled key invalidates the cached reading. One service can work while the other is unavailable. |
+| A window resets or a package expires during refresh | The sidebar and status bar drop the old window amounts and mark expired packages unavailable. Other valid windows and packages remain visible. |
+| The panel loses its connection to the plugin | The panel hides old balances and recheck advice but keeps the last check time. Click Refresh to retry. If the connection still fails, restart the plugin. |
 | Missing or incompatible CLI | Check the default path below and update the CN CLI. Compare `/usage` or Settings → Usage on [qoder.cn](https://qoder.cn/). |
 | Gauge does not open or appears twice | Open a local workspace and check the Orca CLI. Keep one installation, including any development folders. The sidebar can also be opened directly. |
 

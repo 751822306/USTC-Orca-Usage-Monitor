@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { loginRevision, queryTokenWorks } from './tokenworks.ts'
-import { campusSync } from './campus.ts'
+import { campusSync, expireWindows } from './campus.ts'
 import { installedVersion, latestVersion } from './releases.ts'
 import { queryQoder } from './qoder.ts'
 import { statusItem } from './display.ts'
@@ -50,6 +50,11 @@ type Services = {
   versions?: (signal: AbortSignal) => Promise<Snapshot['versions']>
 }
 
+function nextExpiry(data: Reading | null) {
+  return data?.meters.reduce((due, m) =>
+    m.available !== false && m.until !== null ? Math.min(due, m.until) : due, Infinity) ?? Infinity
+}
+
 async function safeRead(source: Source, signal: AbortSignal) {
   try {
     return await source(signal)
@@ -71,20 +76,44 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
   let qoderChecked = 0
   let nextVersionCheck = 0
 
+  // The two sources can finish on opposite sides of a reset. Keep the original
+  // deadlines for scheduling, but never publish their expired balances as usable.
+  function current(now = Date.now()): Snapshot {
+    const tokenworks = state.tokenworks && expireWindows(state.tokenworks, now)
+    let qoder = state.qoder
+    if (qoder && nextExpiry(qoder) <= now) {
+      qoder = { ...qoder, meters: qoder.meters.map(m =>
+        m.until !== null && m.until <= now ? { ...m, available: false } : m) }
+    }
+    return tokenworks === state.tokenworks && qoder === state.qoder ? state : { ...state, tokenworks, qoder }
+  }
+
   function schedule(delay?: number) {
     clearTimeout(timer)
     if (signal.aborted) return
-    const qoderDue = state.qoder?.meters.reduce((due, m) =>
-      m.available !== false && m.until ? Math.min(due, m.until) : due, qoderChecked + state.interval * 60_000)
-    const due = Math.min(school.next(state.interval), qoderDue ?? 0)
+    const due = Math.min(school.next(state.interval), nextExpiry(state.qoder), qoderChecked + state.interval * 60_000)
     timer = setTimeout(() => { void refresh(false) }, delay ?? Math.max(0, due - Date.now()))
     timer.unref?.()
   }
 
-  async function publish() {
+  async function publish(view = current()) {
     if (signal.aborted) return
-    orca.panels.post('usage.changed', state)
-    await orca.host.call('statusBar.update', statusItem(state)).catch(() => {})
+    orca.panels.post('usage.changed', view)
+    await orca.host.call('statusBar.update', statusItem(view)).catch(() => {})
+  }
+
+  // A slow request must not postpone a local rollover or trigger a second poll.
+  function showPending() {
+    if (signal.aborted || !state.refreshing) return
+    const now = Date.now()
+    const view = current(now)
+    if (view === state) orca.panels.post('usage.changed', view)
+    else void publish(view)
+    const delay = Math.min(nextExpiry(view.tokenworks), nextExpiry(view.qoder)) - now
+    if (delay <= 2_147_483_647) {
+      timer = setTimeout(showPending, Math.ceil(delay))
+      timer.unref?.()
+    }
   }
 
   async function poll(manual: boolean) {
@@ -92,7 +121,7 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
     const now = Date.now()
     const checkSchool = manual || !state.tokenworks || now >= school.next(state.interval)
     const checkQoder = manual || !state.qoder || now >= qoderChecked + state.interval * 60_000 ||
-      state.qoder.meters.some(m => m.available !== false && m.until !== null && m.until <= now)
+      nextExpiry(state.qoder) <= now
     if (services.versions && now >= nextVersionCheck) {
       nextVersionCheck = now + 24 * 60 * 60_000
       void services.versions(signal).then(versions => {
@@ -102,17 +131,19 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
       }).catch(() => {})
     }
     state = { ...state, refreshing: true }
-    orca.panels.post('usage.changed', state)
+    showPending()
     const [tokenworks, qoder] = await Promise.all([
       checkSchool ? school.read(signal) : state.tokenworks,
       checkQoder ? safeRead(services.qoder, signal) : state.qoder
     ])
-    if (signal.aborted) return state
-    if (checkQoder) qoderChecked = Date.now()
-    state = { ...state, tokenworks, qoder, checkedAt: Date.now(), refreshing: false }
+    clearTimeout(timer)
+    if (signal.aborted) return current()
+    const checkedAt = Date.now()
+    if (checkQoder) qoderChecked = checkedAt
+    state = { ...state, tokenworks, qoder, checkedAt, refreshing: false }
     await publish()
     schedule()
-    return state
+    return current()
   }
 
   function refresh(manual = true) {
@@ -121,7 +152,7 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
     return pending
   }
 
-  orca.panels.handle('usage.get', () => state.checkedAt === null ? refresh() : state)
+  orca.panels.handle('usage.get', () => state.checkedAt === null ? refresh() : current())
   orca.panels.handle('usage.refresh', () => refresh())
   orca.panels.handle('usage.interval', async input => {
     const interval = INTERVALS.find(value => value === input?.minutes)
@@ -130,7 +161,7 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
       if (!pending) schedule()
       await publish()
     }
-    return state
+    return current()
   })
   orca.commands.register('usage.open', services.open)
   // The status bar keeps the worker alive even if no panel has ever been opened.

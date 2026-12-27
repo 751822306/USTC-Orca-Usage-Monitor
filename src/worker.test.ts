@@ -1,3 +1,4 @@
+import { mock } from 'node:test'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { attach, showUsage } from './worker.ts'
@@ -16,6 +17,81 @@ function harness(tw: () => Promise<Reading>, qoder: () => Promise<Reading>) {
   }
   return { module, host, opens: () => opened }
 }
+
+function expiring(until: number) {
+  const tokenworks = parseTokenWorks({ key: { budget_windows: [
+    { budget_duration: '3h', max_budget: 20, current_spend: 20, reset_at: until },
+    { budget_duration: '1d', max_budget: 100, current_spend: 10, reset_at: until + 60_000 }
+  ] } }, until - 1)
+  const qoder = parseQoder({
+    userQuota: { total: 10, used: 10 },
+    orgResourcePackage: { cap: 100, used: 40, available: true, expiresAt: until },
+    addOnQuota: { total: 20, used: 5, expiresAt: until + 60_000 }
+  }, until - 1)
+  return { tokenworks, qoder }
+}
+
+async function checkRollover(manual: boolean) {
+  const now = Date.UTC(2026, 0, 1)
+  const until = now + 30_000
+  const first = expiring(until)
+  let reply!: (value: Reading) => void
+  const waiting = new Promise<Reading>(resolve => { reply = resolve })
+  let calls = 0
+  const sample = harness(async () => first.tokenworks, async () => ++calls === 1 ? first.qoder : waiting)
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  const worker = await mountWorker(sample.module, { host: sample.host })
+  try {
+    const initial = await worker.request('usage.get')
+    assert.equal(initial.tokenworks?.meters[0].remaining, 0)
+    assert.equal(initial.qoder?.meters[2].available, true)
+    const manualRequest = manual ? worker.request('usage.refresh') : undefined
+    assert.equal(calls, manual ? 2 : 1)
+    mock.timers.tick(30_000)
+    const pending = await worker.request('usage.get')
+    assert.equal(pending.refreshing, true)
+    assert.equal(pending.checkedAt, initial.checkedAt)
+    assert.equal(pending.tokenworks?.issue, 'syncing')
+    assert.deepEqual(pending.tokenworks?.meters.map(m => m.remaining), [null, 90])
+    assert.equal(pending.qoder?.meters[2].available, false)
+    assert.deepEqual(worker.posts.at(-1), { event: 'usage.changed', payload: pending })
+    assert.match(JSON.stringify(sample.host.callsOf('statusBar.update').at(-1)), /词元 同步中.*加购 25%/)
+    const completed = manualRequest ?? worker.request('usage.refresh')
+    reply(parseQoder({ userQuota: { total: 50, used: 10 } }))
+    const latest = await completed
+    assert.equal(latest.qoder?.meters.length, 1)
+    assert.equal(latest.qoder?.meters[0].remaining, 40)
+    assert.equal(calls, 2)
+  } finally {
+    reply(first.qoder)
+    await worker.deactivate()
+    mock.timers.reset()
+  }
+}
+
+test('a reset updates the panel and status at the start of a scheduled poll', () => checkRollover(false))
+test('a reset updates the panel and status during a slow manual refresh', () => checkRollover(true))
+
+test('deadlines crossed between parsing and publication never reach the panel or status as current', async () => {
+  const until = Date.now()
+  const early = expiring(until)
+  const sample = harness(async () => early.tokenworks, async () => early.qoder)
+  const worker = await mountWorker(sample.module, { host: sample.host })
+  try {
+    const result = await worker.request('usage.get')
+    assert.equal(result.qoder?.meters[2].available, false)
+    assert.equal(result.tokenworks?.meters[0].until, null)
+    assert.deepEqual(result.tokenworks?.meters.map(m => m.percent), [null, 10])
+    assert.deepEqual(worker.posts.at(-1), { event: 'usage.changed', payload: result })
+    const bar = JSON.stringify(sample.host.callsOf('statusBar.update'))
+    assert.match(bar, /组织资源包 · 不可用/)
+    assert.ok(!bar.includes('后复查'))
+    assert.equal(early.qoder.meters[2].available, true)
+    assert.equal(early.tokenworks.meters[0].used, 20)
+  } finally {
+    await worker.deactivate()
+  }
+})
 
 test('concurrent requests share a poll, send one result, and update the host without capabilities', async () => {
   let polls = 0

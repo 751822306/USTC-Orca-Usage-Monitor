@@ -87,6 +87,18 @@ export const demos = {
       addOnQuota: { total: 500, used: 20 } }, stamp)
   },
   schoolOffline: { ...example(), tokenworks: failure('login') },
+  rollover: {
+    ...example(), refreshing: true,
+    tokenworks: parseTokenWorks({ key: { budget_windows: [
+      { budget_duration: '3h', max_budget: 20, current_spend: 20, reset_at: stamp },
+      { budget_duration: '1d', max_budget: 100, current_spend: 10, reset_at: stamp + hour }
+    ] } }, stamp),
+    qoder: parseQoder({
+      userQuota: { total: 10, used: 10 },
+      orgResourcePackage: { cap: 100, used: 40, available: true, expiresAt: stamp },
+      addOnQuota: { total: 20, used: 5, expiresAt: stamp + hour }
+    }, stamp)
+  },
   unavailable: { ...example(), tokenworks: failure('login'), qoder: failure('unsupported') },
   refreshing: { ...example(), refreshing: true, tokenworks: failure('syncing'), qoder: failure('timeout') }
 } satisfies Record<string, Snapshot>

@@ -6,7 +6,7 @@ const MINUTE = 60_000
 const BACKOFF = [5_000, 15_000, 30_000, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE]
 
 // A rollover invalidates amounts, even when the last successful snapshot is still cached.
-function expire(data: Reading, now: number): Reading {
+export function expireWindows(data: Reading, now: number): Reading {
   if (!data.meters.some(m => m.until !== null && m.until <= now)) return data
   return {
     ...data, issue: data.issue ?? 'syncing',
@@ -46,7 +46,7 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
         return previous = failure('login')
       }
     }
-    if (previous && now() < allowed) return previous = expire(previous, now())
+    if (previous && now() < allowed) return previous = expireWindows(previous, now())
 
     let result: Reading
     try {
@@ -68,7 +68,7 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
       const delay = BACKOFF[Math.min(failures++, BACKOFF.length - 1)]
       allowed = checked + Math.max(delay, hint)
       if (lastGood) {
-        result = { ...expire(lastGood, checked), cached: true, issue: result.issue, retryAfterMs: result.retryAfterMs }
+        result = { ...expireWindows(lastGood, checked), cached: true, issue: result.issue, retryAfterMs: result.retryAfterMs }
       }
       result = { ...result, retryAt: allowed }
     } else {
