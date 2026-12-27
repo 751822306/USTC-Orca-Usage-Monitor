@@ -78,6 +78,12 @@ A `trusted-worker` runs code as your operating-system user in a separate process
 
 The plugin retains filtered readings, status and version data in worker memory until shutdown. It writes no usage files or credential logs and adds no tracking or analytics. Orca and external clients have their own storage and logging policies. No workspace, prompts or conversation content are collected. No inference requests, quota resets, voucher redemption, private keys or personal billing fallback. Redact identities, readings, credentials and logs before reporting an issue.
 
+## Recovery and local maintenance
+
+Between polls the worker checks local authorization metadata about every 30 seconds. Changes discard previous readings and trigger a shared refresh subject to server cooldowns. TokenWorks [0.3.4](https://tokenworks.ustc.edu.cn/releases/0.3.4.html) addresses model gateway keys. Local grant expiry and usage endpoint responses 401, 403 and 426 are separate states. The worker rechecks the installed version hourly, retries unavailable release metadata after an hour and suggests in-app updates only for verified newer stable releases.
+
+The sidebar footer shows the release and a deterministic runtime source digest. Windows local-path maintainers can follow the [verified deployment procedure](README.md#维护者本机更新). Use Node 24 and run `node maintenance/update.mjs --print-build` before review. Pin the original and reviewed Git commits and Orca content hashes. After review, strict type checks, tests, redaction and a verified push, run `node maintenance/update.mjs --previous OLD_SHA --installed OLD_HASH --commit NEW_SHA --candidate NEW_HASH --reviewed-tested-redacted` from the root. Append `--apply` for a backed-up single-plugin update. The same command skips unchanged content. Conflicts or approval changes stop deployment. Keep the private backup if automatic recovery cannot verify the original.
+
 ## References and checks
 
 Behavior was compared with TokenWorks 0.3.3 and USTC notes on [budget windows](https://tokenworks.ustc.edu.cn/releases/0.2.103.html), [snapshot caching](https://tokenworks.ustc.edu.cn/releases/0.2.108.html) and [retries](https://tokenworks.ustc.edu.cn/releases/0.3.1.html). The Qoder CN adapter uses daemon v2 messages compatible with `@qodercn-ai/qodercn-agent-sdk` 1.0.63. See [account usage](https://docs.qoder.cn/cli/sdk/cost-usage), [authentication](https://docs.qoder.cn/cli/sdk/authentication) and [Credits](https://docs.qoder.cn/product-overview/credits). Client protocols and paths can change.

@@ -22,6 +22,8 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
   let lastGood: Reading | undefined
   let checked = 0
   let allowed = 0
+  // The server's cooldown survives a rotation, including a transient sign-out.
+  let cooldown = 0
   let failures = 0
 
   function reset(next: string | null) {
@@ -48,6 +50,20 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
     return previous = failure(issue)
   }
 
+  // Also check when a sibling request finishes later, and between long polls.
+  // Keep file identity local. Never post the revision to the panel.
+  async function change() {
+    if (!revision) return
+    try {
+      if (await revision() !== scope) return 'authPending' as const
+    } catch { return 'authRead' as const }
+  }
+
+  async function confirm(): Promise<Reading | undefined> {
+    const issue = await change()
+    if (issue) return notReady(issue)
+  }
+
   async function read(signal: AbortSignal): Promise<Reading> {
     if (revision) {
       let current
@@ -61,6 +77,10 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
       }
     }
     if (previous && now() < allowed) return previous = expireWindows(previous, now())
+    if (now() < cooldown) {
+      allowed = cooldown
+      return previous = { ...failure('busy'), retryAt: cooldown }
+    }
 
     let result: Reading
     try {
@@ -68,15 +88,13 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
     } catch (error) {
       result = failure(error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'unavailable')
     }
-    if (revision) {
-      try {
-        if (await revision() !== scope) return notReady('authPending')
-      } catch { return notReady('authRead') }
-    }
-    checked = now()
     const hint = result.retryAfterMs ?? 0
+    cooldown = now() + Math.max(hint, result.issue === 'busy' ? BACKOFF[Math.min(failures, BACKOFF.length - 1)] : 0)
+    const changed = await confirm()
+    if (changed) return changed
+    checked = now()
     if (result.issue === 'login' || result.issue === 'blocked' || result.issue === 'forbidden' ||
-        result.issue === 'authPending' || result.issue === 'authRead' || result.issue === 'authExpired') {
+        result.issue === 'incompatible' || result.issue === 'authPending' || result.issue === 'authRead' || result.issue === 'authExpired') {
       lastGood = undefined
       failures = 0
       allowed = checked + hint
@@ -100,5 +118,5 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
     previous = result
     return result
   }
-  return { read, next }
+  return { read, next, confirm, change }
 }

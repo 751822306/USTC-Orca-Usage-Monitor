@@ -165,6 +165,37 @@ test('a session replaced during a fetch discards the entire response', async () 
   assert.deepEqual(await sync.read(signal), failure('authPending'))
 })
 
+test('renewal and transient sign-out never bypass a server cooldown or reuse another account', async () => {
+  let now = start
+  let grant: string | null = 'initial'
+  let reads = 0
+  const sync = campusSync(async () => ++reads === 1 ? sample('1h')
+    : reads === 2 ? { ...failure('busy'), retryAfterMs: 150_000 }
+    : sample('2h', now + 120_000), async () => grant, () => now)
+  await sync.read(signal)
+  now += 60_000
+  assert.equal((await sync.read(signal)).cached, true)
+  const due = now + 150_000
+  grant = null
+  assert.deepEqual(await sync.read(signal), failure('authPending'))
+  grant = 'renewed'
+  now += 60_000
+  assert.deepEqual(await sync.read(signal), { ...failure('busy'), retryAt: due })
+  assert.equal(sync.next(10), due)
+  now = due - 1
+  await sync.read(signal)
+  assert.equal(reads, 2)
+  now++
+  assert.equal((await sync.read(signal)).meters[0].label, '2h')
+  assert.equal(reads, 3)
+})
+
+test('an explicit upgrade requirement differs from unknown errors and access denials', async () => {
+  for (const [status, issue] of [[401, 'login'], [403, 'forbidden'], [404, 'unavailable'], [426, 'incompatible']] as const) {
+    assert.deepEqual(await readUsage(new Response('private', { status })), failure(issue))
+  }
+})
+
 test('startup, local access failures and expired grants recover on a new revision without a login loop', async () => {
   let now = start
   let scope: string | null = null

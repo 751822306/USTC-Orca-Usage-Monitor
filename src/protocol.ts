@@ -5,7 +5,11 @@ export type DesktopClient = 'tokenworks' | 'qoder-cn'
 export type LaunchResult = 'started' | 'missing' | 'unverified' | 'unsupported' | 'failed' | 'busy'
 export type Issue = 'login' | 'missing' | 'timeout' | 'network' | 'busy' | 'unsupported'
   | 'unavailable' | 'invalid' | 'blocked' | 'syncing'
-  | 'authPending' | 'authRead' | 'authExpired' | 'forbidden'
+  | 'authPending' | 'authRead' | 'authExpired' | 'forbidden' | 'incompatible'
+
+export function stableVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/.test(value)
+}
 
 export type Meter = {
   kind: 'window' | 'plan' | 'addon' | 'org' | 'dedicated'

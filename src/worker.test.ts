@@ -3,21 +3,77 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { attach, showUsage } from './worker.ts'
 import { parseQoder, parseTokenWorks } from './parse.ts'
-import type { Reading } from './protocol.ts'
+import { failure, type Reading } from './protocol.ts'
 
-function harness(tw: () => Promise<Reading>, qoder: () => Promise<Reading>) {
+function harness(tw: () => Promise<Reading>, qoder: () => Promise<Reading>,
+  options: Pick<Parameters<typeof attach>[1], 'revision' | 'versions'> = {}) {
   let dispose: () => void
   let opened = 0
   const host = mockHost({ capabilities: [], results: { 'statusBar.update': { ok: true } } })
   const module = {
     default(orca: OrcaWorkerApi) {
-      dispose = attach(orca, { tokenworks: tw, qoder, launch: async () => 'unsupported',
+      dispose = attach(orca, { ...options, tokenworks: tw, qoder, launch: async () => 'unsupported',
         open: async () => { opened++; return undefined } })
     },
     deactivate() { dispose() }
   }
   return { module, host, opens: () => opened }
 }
+
+test('a local renewal after a denial wakes only campus and shares the poll while the version check stalls', async () => {
+  let scope = 'old'
+  let calls = 0
+  let qoder = 0
+  let release!: (data: Reading) => void
+  const waiting = new Promise<Reading>(resolve => { release = resolve })
+  const sample = harness(async () => ++calls === 1 ? failure('login') : waiting,
+    async () => { qoder++; return failure('missing') }, {
+      revision: async () => scope,
+      versions: { local: async () => null, remote: async () => new Promise(() => {}) }
+    })
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 1) })
+  const worker = await mountWorker(sample.module, { host: sample.host })
+  const tick = async () => {
+    mock.timers.tick(30_000)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  try {
+    const initial = await worker.request('usage.get')
+    await worker.request('usage.interval', { minutes: 10 })
+    await tick()
+    assert.equal((await worker.request('usage.get')).checkedAt, initial.checkedAt)
+    assert.equal(calls, 1)
+    scope = 'renewed'
+    await tick()
+    assert.equal(calls, 2)
+    assert.equal(qoder, 1)
+    const manual = worker.request('usage.refresh')
+    release(expiring(Date.now() + 90_000).tokenworks)
+    assert.equal((await manual).tokenworks?.meters.length, 2)
+    assert.equal(calls, 2)
+    assert.equal(qoder, 1)
+  } finally {
+    release(failure('timeout'))
+    await worker.deactivate()
+    mock.timers.reset()
+  }
+})
+
+test('a switch while Qoder is still loading invalidates even a completed campus request', async () => {
+  let scope = 'a'
+  let finish!: (data: Reading) => void
+  const sample = harness(async () => expiring(Date.now() + 90_000).tokenworks,
+    () => new Promise(resolve => { finish = resolve }), { revision: async () => scope })
+  const worker = await mountWorker(sample.module, { host: sample.host })
+  try {
+    const result = worker.request('usage.get')
+    await new Promise<void>(resolve => setImmediate(resolve))
+    scope = 'b'
+    finish(failure('missing'))
+    assert.deepEqual((await result).tokenworks, failure('authPending'))
+    assert.ok(!JSON.stringify(worker.posts).includes('remaining'))
+  } finally { await worker.deactivate() }
+})
 
 function expiring(until: number) {
   const tokenworks = parseTokenWorks({ key: { budget_windows: [

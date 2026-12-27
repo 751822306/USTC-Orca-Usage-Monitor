@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isObject, parseTokenWorks } from './parse.ts'
 import { failure, type Reading } from './protocol.ts'
-import { installedVersion } from './releases.ts'
+import { knownVersion } from './releases.ts'
 
 const ENDPOINT = 'https://id.ustc.edu.cn/ai/api/v1/usage'
 const ISSUER = 'https://id.ustc.edu.cn/oidc'
@@ -50,11 +50,11 @@ export function sessionAccess(text: string, now = Date.now()): string | null {
   return state.issue ? null : state.access
 }
 
-async function productAgent(): Promise<string | null> {
+function productAgent(): string | null {
   const env = process.env.TOKENWORKS_USER_AGENT_PRODUCT
   const valid = /^TokenWorks\/\d[0-9A-Za-z.+-]{0,39}$/
   if (env && valid.test(env)) return env
-  const version = await installedVersion()
+  const version = knownVersion()
   return version && valid.test('TokenWorks/' + version) ? 'TokenWorks/' + version : null
 }
 
@@ -94,9 +94,9 @@ export async function readUsage(response: Response): Promise<Reading> {
   let result: Reading
   if (response.ok) {
     result = parseTokenWorks(await readBody(response, MAX_BYTES))
-  } else if (response.status === 401 || response.status === 403) {
+  } else if (response.status === 401 || response.status === 403 || response.status === 426) {
     await response.body?.cancel().catch(() => {})
-    result = failure(response.status === 401 ? 'login' : 'forbidden')
+    result = failure(response.status === 401 ? 'login' : response.status === 403 ? 'forbidden' : 'incompatible')
   } else {
     const body = await readBody(response, 16 * 1024).catch(() => null)
     const code = isObject(body) ? body.error : null
@@ -132,7 +132,7 @@ export async function queryTokenWorks(signal: AbortSignal): Promise<Reading> {
     return failure(isObject(error) && error.code === 'ENOENT' ? 'authPending' : 'authRead')
   }
   if (session.issue) return failure(session.issue)
-  const product = await productAgent()
+  const product = productAgent()
   const timeout = AbortSignal.timeout(15_000)
   try {
     const response = await fetch(ENDPOINT, {

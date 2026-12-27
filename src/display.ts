@@ -1,4 +1,4 @@
-import type { Issue, Meter, Reading, Snapshot } from './protocol.ts'
+import { stableVersion, type Issue, type Meter, type Reading, type Snapshot } from './protocol.ts'
 
 const compact = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 const tiny = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 4 })
@@ -32,6 +32,7 @@ export function issueText(issue: Issue, school: boolean): string {
     case 'authRead': return '无法读取或识别本地授权。请确认词元工坊和 Orca 使用同一 Windows 用户，再刷新。'
     case 'authExpired': return '本地访问授权已过期。请点词元工坊左下角账户，查看剩余用量，仅在客户端提示时登录。30 秒内自动复查，也可手动刷新。'
     case 'forbidden': return '学校拒绝访问用量（403）。请在词元工坊核对学校服务权限，再刷新。'
+    case 'incompatible': return '用量接口要求升级协议（426）。请在词元工坊内查看用量，并检查插件兼容性。'
     case 'missing': return '未找到 Qoder CN CLI，请检查 qoder-cn 安装。'
     case 'blocked': return '学校模型凭据已停用，请在词元工坊检查账号状态。'
     case 'syncing': return '平台快照待更新，暂时无法确定的用量显示为横线。'
@@ -51,6 +52,7 @@ function shortIssue(data: Reading | null): string {
   if (data.issue === 'authRead') return '读取失败'
   if (data.issue === 'authExpired') return '授权过期'
   if (data.issue === 'forbidden') return '权限受限'
+  if (data.issue === 'incompatible') return '协议不兼容'
   if (data.issue === 'blocked') return '停用'
   if (data.issue === 'syncing') return '同步中'
   if (data.issue === 'busy') return '繁忙'
@@ -116,7 +118,7 @@ export function availabilityLabel(m: Meter): string {
 
 // Both fields have already passed the release parser's x.y.z check.
 export function newerRelease(versions: Snapshot['versions']): boolean {
-  if (!versions?.latest || !versions.installed) return false
+  if (!stableVersion(versions?.latest) || !stableVersion(versions.installed)) return false
   const current = versions.installed.split('.').map(Number)
   for (const [index, n] of versions.latest.split('.').map(Number).entries()) {
     if (n !== current[index]) return n > current[index]

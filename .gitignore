@@ -21,6 +21,9 @@ node_modules/
 /src/*
 !/src/*.ts
 !/src/*.tsx
+!/maintenance/
+/maintenance/*
+!/maintenance/*.mjs
 
 .env*
 *.local.*

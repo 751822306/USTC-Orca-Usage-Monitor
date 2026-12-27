@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { loginRevision, queryTokenWorks } from './tokenworks.ts'
 import { campusSync, expireWindows } from './campus.ts'
-import { installedVersion, latestVersion } from './releases.ts'
+import { installedVersion, latestVersion, watchVersions } from './releases.ts'
 import { queryQoder } from './qoder.ts'
 import { statusItem } from './display.ts'
 import { desktopHandler, launchDesktop } from './desktop.ts'
@@ -49,7 +49,7 @@ type Services = {
   open: typeof openPanel
   launch: typeof launchDesktop
   revision?: typeof loginRevision
-  versions?: (signal: AbortSignal) => Promise<Snapshot['versions']>
+  versions?: { local: typeof installedVersion; remote: typeof latestVersion }
 }
 
 function nextExpiry(data: Reading | null) {
@@ -76,7 +76,7 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
   let pending: Promise<Snapshot> | undefined
   const school = campusSync(services.tokenworks, services.revision)
   let qoderChecked = 0
-  let nextVersionCheck = 0
+  let probe: ReturnType<typeof setTimeout> | undefined
 
   // The two sources can finish on opposite sides of a reset. Keep the original
   // deadlines for scheduling, but never publish their expired balances as usable.
@@ -105,11 +105,11 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
   }
 
   // A slow request must not postpone a local rollover or trigger a second poll.
-  function showPending() {
+  function showPending(updateBar = false) {
     if (signal.aborted || !state.refreshing) return
     const now = Date.now()
     const view = current(now)
-    if (view === state) orca.panels.post('usage.changed', view)
+    if (view === state && !updateBar) orca.panels.post('usage.changed', view)
     else void publish(view)
     const delay = Math.min(nextExpiry(view.tokenworks), nextExpiry(view.qoder)) - now
     if (delay <= 2_147_483_647) {
@@ -118,39 +118,52 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
     }
   }
 
-  async function poll(manual: boolean) {
+  // Watch only local metadata during long intervals, even after an HTTP denial.
+  // An unchanged grant must not alter the last check time or wake either service.
+  async function checkGrant() {
+    if (pending || signal.aborted) return
+    const issue = await school.change()
+    if (pending || signal.aborted) return
+    if (!issue) return scheduleProbe()
+    state = { ...state, tokenworks: failure(issue) }
+    void refresh(false, true)
+  }
+
+  function scheduleProbe() {
+    if (services.revision && !signal.aborted) {
+      probe = setTimeout(checkGrant, 30_000)
+      probe.unref?.()
+    }
+  }
+
+  async function poll(manual: boolean, changed: boolean) {
     clearTimeout(timer)
+    clearTimeout(probe)
     const now = Date.now()
-    const checkSchool = manual || !state.tokenworks || now >= school.next(state.interval)
+    const checkSchool = manual || changed || !state.tokenworks || now >= school.next(state.interval)
     const checkQoder = manual || !state.qoder || now >= qoderChecked + state.interval * 60_000 ||
       nextExpiry(state.qoder) <= now
-    if (services.versions && now >= nextVersionCheck) {
-      nextVersionCheck = now + 24 * 60 * 60_000
-      void services.versions(signal).then(versions => {
-        if (signal.aborted) return
-        state = { ...state, versions }
-        if (!state.refreshing) return publish()
-      }).catch(() => {})
-    }
     state = { ...state, refreshing: true }
-    showPending()
+    showPending(changed)
     const [tokenworks, qoder] = await Promise.all([
       checkSchool ? school.read(signal) : state.tokenworks,
       checkQoder ? safeRead(services.qoder, signal) : state.qoder
     ])
+    const invalidated = services.revision && await school.confirm()
     clearTimeout(timer)
     if (signal.aborted) return current()
     const checkedAt = Date.now()
     if (checkQoder) qoderChecked = checkedAt
-    state = { ...state, tokenworks, qoder, checkedAt, refreshing: false }
+    state = { ...state, tokenworks: invalidated ?? tokenworks, qoder, checkedAt, refreshing: false }
     await publish()
     schedule()
+    scheduleProbe()
     return current()
   }
 
-  function refresh(manual = true) {
+  function refresh(manual = true, changed = false) {
     // A timer tick, several panels and the refresh button share one in-flight poll.
-    pending ??= poll(manual).finally(() => { pending = undefined })
+    pending ??= poll(manual, changed).finally(() => { pending = undefined })
     return pending
   }
 
@@ -167,10 +180,17 @@ export function attach(orca: OrcaWorkerApi, services: Services) {
     return current()
   })
   orca.commands.register('usage.open', services.open)
+  if (services.versions) {
+    watchVersions(signal, services.versions.local, services.versions.remote, versions => {
+      state = { ...state, versions }
+      if (!state.refreshing && state.checkedAt !== null) orca.panels.post('usage.changed', current())
+    })
+  }
   // The status bar keeps the worker alive even if no panel has ever been opened.
   schedule(500)
   return () => {
     clearTimeout(timer)
+    clearTimeout(probe)
     controller.abort()
   }
 }
@@ -180,10 +200,7 @@ let dispose: (() => void) | undefined
 export default function activate(orca: OrcaWorkerApi) {
   dispose = attach(orca, {
     tokenworks: queryTokenWorks, revision: loginRevision, qoder: queryQoder, open: openPanel, launch: launchDesktop,
-    versions: async signal => {
-      const [installed, latest] = await Promise.all([installedVersion(), latestVersion(signal)])
-      return { installed, latest }
-    }
+    versions: { local: installedVersion, remote: latestVersion }
   })
 }
 

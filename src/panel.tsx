@@ -3,6 +3,7 @@ import {
   Row, Select, Skeleton, Stack, Text, plugin, read, set, type PanelContext
 } from 'orca'
 import { INTERVALS, type DesktopClient, type LaunchResult, type Meter, type Reading, type Snapshot } from './protocol.ts'
+import { BUILD } from './build.ts'
 import {
   amount, availabilityLabel, balance, chinaTime, creditPackage, exhaustedBudget, issueText,
   newerRelease, percent, snapshotAge, tone, usable
@@ -166,11 +167,12 @@ function Service({ data, school, versions, checkedAt, lost }: {
             {rates && <Text muted size="xs">{rates}</Text>}
             <Text size="xs" muted>平台快照 {data.updatedAt ? chinaTime(data.updatedAt, true) : '未提供'}</Text>
             {age && <Text size="xs" muted>{age}</Text>}
-            {versions && (
-              <Text size="xs" muted>
-                词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}{newerRelease(versions) ? ' · 可更新' : ''}
-              </Text>
-            )}
+          </Stack>
+        )}
+        {school && versions && (
+          <Stack gap="xs">
+            <Text size="xs" muted>词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}</Text>
+            {newerRelease(versions) && <Text size="sm" tone="warning">有正式版可更新，请在词元工坊内检查更新。</Text>}
           </Stack>
         )}
         {!school && data && (
@@ -212,6 +214,7 @@ export default function Panel() {
           disabled={!data || lost || loading}
           onChange={value => request(() => plugin.request('usage.interval', { minutes: Number(value) }))} />
         <Text muted size="xs">插件重启后恢复为每分钟刷新。</Text>
+        <Text muted size="xs">{'插件 v' + BUILD}</Text>
       </Stack>
     </Stack>
   )

@@ -228,6 +228,13 @@ test('synthetic scenarios render without host refusals or warnings', async () =>
         assert.equal(view.find({ type: 'Button', text })?.disabled, false)
       }
       assert.equal(view.findAll({ type: 'Link', text: /网页/ }).length, 2)
+      assert.ok(view.find({ text: /^插件 v0\.3\.0 · 构建 [0-9a-f]{12}$/ }))
+      if (name === 'updateAvailable') {
+        assert.ok(view.find({ text: /在词元工坊内检查更新/ }))
+        assert.ok(view.find({ text: /本地访问授权已过期/ }))
+      }
+      if (name === 'expiredSession' || name === 'upgradeRequired') assert.equal(view.find({ text: /可更新/ }), null)
+      if (name === 'upgradeRequired') assert.ok(view.find({ text: /426/ }))
       assert.ok(!JSON.stringify(view.host.calls).includes('usage.launch'))
       if (name === 'personal') assert.ok(view.find({ text: /可更新/ }))
       if (name === 'partial') assert.ok(view.find({ text: '余额待更新' }))

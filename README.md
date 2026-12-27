@@ -71,12 +71,34 @@ orca plugin install 751822306/USTC-Orca-Usage-Monitor@v0.3.0 --json
 | 用途 | 实际访问 |
 | --- | --- |
 | 校方用量 | 读取 `%APPDATA%\tokenworks-desktop-harness\.credentials.yaml` 的文件属性和内容，只解析 `DSH_OIDC_USTC_SESSION`。用有效会话的访问令牌向固定的 [id.ustc.edu.cn 用量接口](https://id.ustc.edu.cn/ai/api/v1/usage) 发起 HTTPS GET，拒绝重定向。不续签、不改写登录文件、不查询模型密钥。 |
-| 校方版本提示 | 用 Windows `reg.exe` 查询当前用户卸载登记中的词元工坊版本。启动后及约每 24 小时匿名读取[正式版列表](https://tokenworks.ustc.edu.cn/releases/)，只比较正式版本号。识别失败时显示待核验。链接由用户点击打开，插件不会下载、安装或强制更新。 |
+| 校方版本提示 | 启动及约每小时从当前用户安装登记读取词元工坊版本。独立匿名读取[正式版列表](https://tokenworks.ustc.edu.cn/releases/)，成功缓存约 24 小时，失败约一小时后重查。仅比较日期有效、链接与标题一致的正式版。待核验时不建议升级。请在词元工坊内更新，插件不下载安装包。 |
 | Qoder CN | 在 `%USERPROFILE%\.qoder-cn` 下运行 `bin\qoderclicn\qoderclicn.exe --sdk`，传入筛选后的环境变量，仅初始化、查询账号用量并退出。客户端自行处理登录、代理、网络和本地状态，具体外联主机由其版本与配置决定。插件不直接向 Qoder 发送 HTTP 请求。 |
 | 状态栏与侧栏 | 通过 `statusBar.update` 更新自身状态栏。点击时调用本机 Orca CLI 打开 `usage` 面板，仅在未找到 GitHub 标识时尝试本地标识。 |
 | 桌面按钮 | 仅接受本插件侧栏的两个固定目标。用系统 Windows PowerShell 读取当前用户的安装登记，在固定磁盘上核验路径、产品、版本和 Authenticode 签名，直接无参数启动桌面程序。支持词元工坊正式版与按版本目录安装的 Qoder CN。无法验证时可从开始菜单打开，网页不会自动打开。 |
 
 插件只在内存保留筛选后的用量、状态和版本信息，关闭后台进程即清除。无跟踪、分析上报、用量文件或凭据日志。Orca 和外部客户端各自的状态与日志按其自身规则保留。插件不采集会话、工作区或提示词，不发起模型请求、不重置额度、不用券、不回退至个人密钥或私人计费。反馈问题请勿附带真实用量、身份、凭据或完整日志。
+
+## 授权恢复与版本
+
+插件在两次轮询之间约每 30 秒检查本地授权文件属性。授权变化时丢弃旧读数，在服务端允许后自动查询一次，与手动刷新合并。无变化时不会提前查询额度。插件不续签。词元工坊 [0.3.4](https://tokenworks.ustc.edu.cn/releases/0.3.4.html) 修复的是模型网关密钥 401。侧栏单独区分请求前的本地过期、用量接口 401、403 和协议升级要求 426。其他异常不推断登录状态。
+
+侧栏「自动刷新」下显示插件版本与 12 位构建标识，方便比对同版修复。标识按固定顺序摘要清单和运行源码，排除标识本身、测试、场景和生成的宿主声明。发布版本仍由清单决定。
+
+## 维护者本机更新
+
+仅供已审阅的 Windows 本地路径安装 `local.cn-usage-monitor` 使用。插件不会调用此工具。使用本机 Node 24、标准路径 Git 和已登录的 GitHub CLI、签名 Orca CLI，以及已存在且仅当前用户可访问、禁用继承的 `%LOCALAPPDATA%\cn-usage-monitor-backups`。当前审阅范围为 v0.3.0 清单、单一工作树、无持久插件数据和无发布活动。运行前暂停本项目其他写入，保持 Orca 运行。
+
+1. 提交前运行 `node maintenance/update.mjs --print-build`。运行源码变更时将结果填入 `src/build.ts` 的唯一常量。逐文件审阅、检查忽略项、脱敏、严格类型检查并运行下方验证和 `node --test maintenance/transaction.test.mjs`。生成类型请在隔离目录完成。
+2. 正常推送后核对 GitHub main。按审阅记录填入四个完整小写摘要，勿盲目信任现场读数。`$previous` 是原件对应的已核实提交，`$installed` 是原件的 Orca 内容哈希，`$commit` 是新提交，`$candidate` 是测试过的 `orca plugin inspect . --json` 的 `result.contentHash`。无变更时可分别使用相同值。
+
+```powershell
+$review = @('--previous', $previous, '--installed', $installed, '--commit', $commit, '--candidate', $candidate, '--reviewed-tested-redacted')
+node maintenance/update.mjs @review
+if ($LASTEXITCODE -eq 0) { node maintenance/update.mjs @review --apply }
+```
+
+3. 默认仅核验。`--apply` 复查来源、权限、安装记录、工作树、远端和测试后，私下备份原副本与该插件登记摘要，调用 Orca 单插件更新。复跑同一命令应显示 `unchanged`。工具复查运行状态、实际内容及合成面板，已打开的旧页如未换新，请收起并重开用量侧栏。重载会恢复默认刷新间隔。
+4. 更新后健康检查失败且现场仍匹配时，工具仅临时替换已核验的差异文件，用同一 Orca 命令重新复制原版，再复原工作树并复查。不会获取远端代码、编辑宿主锁或批准权限。出现并发、审批、定制、备份不符或中断时停止，保留备份和可能的 `.git/usage-recovery-*`。先逐文件核对备份中的 `installed`、`plan.json` 及现场，再由维护者在原登记目录重现已审阅构建并核对哈希，使用 `orca plugin update local.cn-usage-monitor --environment local --json`，复核运行与面板后恢复源码。不要直接覆盖安装目录或锁文件。
 
 ## 依据和验证
 
