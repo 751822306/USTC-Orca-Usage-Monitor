@@ -27,6 +27,14 @@ export function example(): Snapshot {
 
 export const demos = {
   packageAvailable: example(),
+  uncertainExpiry: {
+    ...example(),
+    qoder: parseQoder({
+      userQuota: { total: 20, used: 20 },
+      orgResourcePackage: { cap: 100, used: 5, available: true, expiresAt: 'invalid' },
+      addOnQuota: { total: 15, used: 3, expiresAt: stamp + hour }
+    }, stamp)
+  },
   exhausted: {
     ...example(),
     tokenworks: parseTokenWorks({ data_updated_at: stamp - 9 * 60_000, key: {

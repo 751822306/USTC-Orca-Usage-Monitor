@@ -20,6 +20,7 @@ export type Meter = {
   percent: number | null
   until: number | null
   available?: boolean
+  invalidExpiry?: true
 }
 
 export type Reading = {

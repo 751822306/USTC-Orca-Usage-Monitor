@@ -107,11 +107,13 @@ export function tone(used: number | null) {
 }
 
 export function usable(m: Meter): boolean {
+  if (m.invalidExpiry) return false
   return m.kind === 'org' ? m.available === true : m.available !== false
 }
 
 export function availabilityLabel(m: Meter): string {
   if (m.available === false) return ' · 不可用'
+  if (m.invalidExpiry) return ' · 有效期待核验'
   if (m.kind === 'org') return m.available ? ' · 共享' : ' · 可用性未知'
   return ''
 }
@@ -145,13 +147,15 @@ function creditText(m: Meter, label: string): string {
 function separateCredits(q: Reading | null): string {
   if (!q) return '…'
   if (q.exceeded) return '已耗尽'
-  const plan = q.meters.find(m => m.kind === 'plan' && m.available !== false)
+  const plan = q.meters.find(m => m.kind === 'plan' && usable(m))
   const extra = creditPackage(q)
   const parts = [
     plan && creditText(plan, q.meters.length > 1 ? '套餐' : ''),
     extra && creditText(extra, extra.kind === 'org' ? '组织' : extra.kind === 'addon' ? '加购' : '专属')
   ]
-  return parts.filter(Boolean).join(' · ') || (q.overall != null ? '总计 ' + percent(q.overall) : shortIssue(q))
+  const summary = parts.filter(Boolean).join(' · ')
+  if (!summary && q.meters.some(m => m.invalidExpiry)) return '有效期待核验'
+  return summary || (q.overall != null ? '总计 ' + percent(q.overall) : shortIssue(q))
 }
 
 export function statusItem(state: Snapshot) {
@@ -170,7 +174,7 @@ export function statusItem(state: Snapshot) {
     if (data.retryAt) lines.push('下次尝试 ' + chinaTime(data.retryAt, false, true))
     if (data.meters.length) lines.push(name + '　' + data.meters.map(m => {
       const label = m.label + availabilityLabel(m)
-      if (m.available === false) return label
+      if (!usable(m)) return label
       const value = m.percent === null && m.remaining !== null ? balance(m) : percent(m.percent)
       return label + ' ' + value
     }).join(' / '))

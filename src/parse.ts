@@ -155,6 +155,7 @@ export function parseQoder(usage: unknown, now = Date.now()): Reading {
   if (!isObject(usage)) return failure('unavailable')
   const meters: Meter[] = []
   const expiresAt = timestamp(usage.expiresAt)
+  const invalidPlanExpiry = usage.expiresAt != null && expiresAt === null
   function add(node: unknown, kind: Meter['kind'], label: string) {
     if (!isObject(node)) return
     if (node.unit != null && !(typeof node.unit === 'string' && /^credits?$/i.test(node.unit))) return
@@ -167,10 +168,16 @@ export function parseQoder(usage: unknown, now = Date.now()): Reading {
     const percent = ratio !== null && ((reported === 0 && ratio > 0) ||
       (reported === 100 && ratio < 100 && remaining !== null && remaining > 0)) ? ratio : reported ?? ratio
     if ([limit, used, remaining, percent].every(v => v === null)) return
-    const until = timestamp(node.expiresAt) ?? (kind === 'plan' ? expiresAt : null)
+    // Only plan credits are bounded by the subscription. An invalid date
+    // cannot fall back to a later one or become an undated package.
+    const local = timestamp(node.expiresAt)
+    const planEnd = kind === 'plan' ? expiresAt : null
+    const invalid = (node.expiresAt != null && local === null) || (kind === 'plan' && invalidPlanExpiry)
+    const until = invalid ? null : local === null || planEnd === null ? local ?? planEnd : Math.min(local, planEnd)
     const meter: Meter = { kind, label, limit, used, remaining, percent, until }
-    if (until !== null && until <= now) meter.available = false
-    else if (typeof node.available === 'boolean') meter.available = node.available
+    if (node.available === false || (local !== null && local <= now) || (planEnd !== null && planEnd <= now)) meter.available = false
+    else if (invalid) meter.invalidExpiry = true
+    else if (node.available === true) meter.available = true
     meters.push(meter)
   }
   add(usage.userQuota, 'plan', '套餐')

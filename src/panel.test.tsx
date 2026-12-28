@@ -263,6 +263,31 @@ test('a disabled package cannot be presented as spendable credit', async () => {
   await view.unmount()
 })
 
+test('an invalid expiry suppresses only the affected balance, including after a live change and recovery', async () => {
+  const state = demos.uncertainExpiry
+  const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
+  try {
+    assert.ok(view.find({ text: '套餐已用完，加购包剩余 12' }))
+    assert.ok(view.find({ text: '组织资源包 · 有效期待核验' }))
+    assert.ok(view.find({ type: 'Progress', label: '组织资源包已用比例 · 有效期待核验' }))
+    assert.equal(view.find({ text: /剩余 95|组织资源包 · 共享/ }), null)
+    assert.match(statusItem(state).text, /Qoder 套餐 100% · 加购 20%$/)
+    await view.post('usage.changed', { ...state, qoder: parseQoder({
+      expiresAt: state.checkedAt! + 60_000, userQuota: { used: 4, total: 4, expiresAt: 'invalid' },
+      addOnQuota: { remaining: 12 }
+    }, state.checkedAt!) })
+    assert.ok(view.find({ text: '套餐 · 有效期待核验' }))
+    assert.equal(view.find({ text: /套餐到期|套餐已用完/ }), null)
+    assert.ok(view.find({ text: '剩余 12' }))
+    await view.post('usage.changed', example())
+    assert.equal(view.find({ text: /有效期待核验/ }), null)
+    assert.ok(view.find({ text: '套餐已用完，组织资源包剩余 800' }))
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
 test('empty school windows and unconfirmed organization availability are explicit, including progress labels', async () => {
   const state = demos.emptyWindows
   const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })

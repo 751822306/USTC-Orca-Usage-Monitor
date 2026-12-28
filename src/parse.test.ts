@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { parseTokenWorks, parseQoder } from './parse.ts'
 import { sessionAccess } from './tokenworks.ts'
 import { quotaReply } from './qoder.ts'
-import { amount, binding, chinaTime, percent, snapshotAge, statusItem, newerRelease } from './display.ts'
+import { amount, binding, chinaTime, percent, snapshotAge, statusItem, newerRelease, usable } from './display.ts'
 import { failure, type Snapshot } from './protocol.ts'
 
 const now = Date.parse('2026-01-01T00:00:00Z')
@@ -193,6 +193,50 @@ test('expired and unconfirmed shared credits cannot replace the plan in the stat
     const item = statusItem({ qoder, tokenworks: null, interval: 1, refreshing: false, checkedAt: now })
     assert.match(item.text, /Qoder 套餐 50%$/)
     assert.equal(item.tone, 'neutral')
+  }
+})
+
+test('bad Qoder expiry data cannot turn into spendable plan or package credits', () => {
+  for (const expiresAt of [0, -1, false, ' ', 'private-value', '2026-02-30T00:00:00Z', '2026-01-02T12:00:00', 1e20]) {
+    const bad = { used: 1, total: 10, cap: 10, available: true, expiresAt }
+    const qoder = parseQoder({ expiresAt: now + 60_000, userQuota: bad, orgResourcePackage: bad,
+      addOnQuota: bad, dedicatedResourcePackages: [bad] }, now)
+    assert.equal(qoder.meters.length, 4)
+    assert.ok(qoder.meters.every(m => !usable(m) && m.until === null && m.used === 1 && m.limit === 10))
+    assert.ok(!JSON.stringify(qoder).includes('private-value'))
+    const item = statusItem({ qoder, tokenworks: null, interval: 1, checkedAt: now, refreshing: false })
+    assert.match(item.text, /Qoder 有效期待核验$/)
+    assert.ok(!item.tooltip.includes('剩余'))
+  }
+})
+
+test('only a missing plan expiry inherits the account time, leaving independent packages alone', () => {
+  const userQuota = { total: 10, used: 5 }
+  for (const expiresAt of [null, undefined]) {
+    const [legacy] = parseQoder({ userQuota: { ...userQuota, expiresAt } }, now).meters
+    assert.ok(usable(legacy))
+    const [plan, extra] = parseQoder({ userQuota: { ...userQuota, expiresAt }, expiresAt: now, addOnQuota: userQuota }, now).meters
+    assert.equal(plan.until, now)
+    assert.equal(usable(plan), false)
+    assert.equal(usable(extra), true)
+  }
+  const qoder = parseQoder({ expiresAt: 'broken', userQuota, orgResourcePackage: {
+    cap: 30, used: 3, available: true, expiresAt: now + 1
+  } }, now)
+  assert.equal(usable(qoder.meters[0]), false)
+  assert.match(statusItem({ qoder, tokenworks: null, interval: 1, checkedAt: now, refreshing: false }).text, /Qoder 组织 10%$/)
+})
+
+test('a valid plan deadline cannot outlive its subscription and explicit denials still win', () => {
+  for (const [expiresAt, end] of [[now + 5000, now + 1], [now + 1, now + 5000]]) {
+    const data = { expiresAt, userQuota: { remaining: 10, expiresAt: end },
+      addOnQuota: { remaining: 4, expiresAt: 'invalid', available: false } }
+    const [plan, addon] = parseQoder(data, now).meters
+    assert.equal(plan.until, now + 1)
+    assert.equal(usable(plan), true)
+    assert.equal(usable(parseQoder(data, now + 1).meters[0]), false)
+    assert.equal(addon.available, false)
+    assert.equal(addon.invalidExpiry, undefined)
   }
 })
 

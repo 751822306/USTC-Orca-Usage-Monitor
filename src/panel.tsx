@@ -90,6 +90,7 @@ function MeterRow({ item }: { item: Meter }) {
   const school = item.kind === 'window'
   const time = item.until ? (school ? '重置 ' : '到期 ') + chinaTime(item.until) : null
   const availability = availabilityLabel(item)
+  const confirmed = usable(item)
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" wrap>
@@ -97,15 +98,15 @@ function MeterRow({ item }: { item: Meter }) {
           <Text weight="semibold">{item.label + availability}</Text>
           {time && <Text muted size="xs">{time}</Text>}
         </Row>
-        <Text weight="semibold" tone={item.available === false ? 'neutral' : tone(used)}>{percent(used)}</Text>
+        <Text weight="semibold" tone={confirmed ? tone(used) : 'neutral'}>{percent(used)}</Text>
       </Row>
       {used !== null && (
         <Progress label={item.label + '已用比例' + availability} labelHidden value={Math.min(100, used)} />
       )}
       <Row justify="between" gap="xs" wrap>
         <Text size="sm">{amount(item.used)} / {amount(item.limit)}</Text>
-        <Text size="sm" tone={item.available !== false && item.remaining !== null && item.remaining < 0 ? 'danger' : 'neutral'}>
-          {item.available === false ? '不可用' : balance(item)}
+        <Text size="sm" tone={confirmed && item.remaining !== null && item.remaining < 0 ? 'danger' : 'neutral'}>
+          {confirmed ? balance(item) : item.available === false ? '不可用' : '余额待核验'}
         </Text>
       </Row>
     </Stack>
@@ -180,7 +181,8 @@ function Service({ data, school, versions, checkedAt, lost }: {
             {data.overall != null && (data.meters.length !== 1 || data.meters[0].percent !== data.overall) && (
               <Text size="sm">账号已用 {percent(data.overall)}</Text>
             )}
-            {data.expiresAt && !data.meters.some(m => m.kind === 'plan' && m.until === data.expiresAt) && <Text size="xs" muted>套餐到期 {chinaTime(data.expiresAt, true)}</Text>}
+            {data.expiresAt && !data.meters.some(m => m.kind === 'plan') && <Text size="xs" muted>套餐到期 {chinaTime(data.expiresAt, true)}</Text>}
+            {data.meters.some(m => m.invalidExpiry) && <Text size="xs" tone="warning">无法识别部分到期时间，请刷新核对相关余额。</Text>}
             <Text muted size="xs">用量明细见官网 Settings → Usage。</Text>
           </Stack>
         )}
