@@ -4,7 +4,7 @@ export type Interval = typeof INTERVALS[number]
 export type DesktopClient = 'tokenworks' | 'qoder-cn'
 export type LaunchResult = 'started' | 'missing' | 'unverified' | 'unsupported' | 'failed' | 'busy'
 export type Issue = 'login' | 'missing' | 'timeout' | 'network' | 'busy' | 'unsupported'
-  | 'unavailable' | 'invalid' | 'blocked' | 'syncing'
+  | 'unavailable' | 'invalid' | 'blocked' | 'syncing' | 'olderSnapshot'
   | 'authPending' | 'authRead' | 'authExpired' | 'forbidden' | 'incompatible'
 
 export function stableVersion(value: unknown): value is string {

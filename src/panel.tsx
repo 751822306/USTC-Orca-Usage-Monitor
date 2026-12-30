@@ -85,12 +85,12 @@ export function setup(ctx: PanelContext) {
   void request(() => plugin.request('usage.get', undefined, { signal: ctx.signal }))
 }
 
-function MeterRow({ item }: { item: Meter }) {
+function MeterRow({ item, exceeded }: { item: Meter; exceeded?: boolean }) {
   const used = item.percent
   const school = item.kind === 'window'
   const time = item.until ? (school ? '重置 ' : '到期 ') + chinaTime(item.until) : null
-  const availability = availabilityLabel(item)
-  const confirmed = usable(item)
+  const availability = availabilityLabel(item, exceeded)
+  const confirmed = usable(item, exceeded)
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" wrap>
@@ -106,7 +106,7 @@ function MeterRow({ item }: { item: Meter }) {
       <Row justify="between" gap="xs" wrap>
         <Text size="sm">{amount(item.used)} / {amount(item.limit)}</Text>
         <Text size="sm" tone={confirmed && item.remaining !== null && item.remaining < 0 ? 'danger' : 'neutral'}>
-          {confirmed ? balance(item) : item.available === false ? '不可用' : '余额待核验'}
+          {confirmed ? balance(item) : exceeded || item.available === false ? '不可用' : '余额待核验'}
         </Text>
       </Row>
     </Stack>
@@ -122,7 +122,7 @@ function Service({ data, school, versions, checkedAt, lost }: {
   const badge = data?.cached ? '上次读数' : blocked ? (school ? '已停用' : '已耗尽')
     : problem === 'authExpired' ? '授权过期' : problem === 'authPending' ? '待就绪'
     : problem === 'authRead' ? '读取失败' : problem === 'forbidden' ? '权限受限'
-    : problem ? (problem === 'syncing' ? '同步中' : '待检查')
+    : problem ? (problem === 'syncing' || problem === 'olderSnapshot' ? '同步中' : '待检查')
     : school ? '中国科大' : (data?.plan ?? 'Credits')
   const rate = (key: 'rpm' | 'tpm' | 'parallel') => data?.unlimited?.includes(key) ? '不限' : data?.[key] ?? '—'
   const rates = data?.rpm !== undefined ? 'RPM ' + rate('rpm') + ' · TPM ' + rate('tpm') + ' · 并发 ' + rate('parallel') : ''
@@ -160,7 +160,7 @@ function Service({ data, school, versions, checkedAt, lost }: {
         {data?.meters.map((item, i) => (
           <Stack gap="sm" key={i}>
             {i > 0 && <Separator />}
-            <MeterRow item={item} />
+            <MeterRow item={item} exceeded={data.exceeded} />
           </Stack>
         ))}
         {school && data && (

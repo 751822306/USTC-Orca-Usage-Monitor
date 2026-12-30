@@ -20,6 +20,7 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
   let scope: string | null = null
   let previous: Reading | undefined
   let lastGood: Reading | undefined
+  let newestSnapshot = 0
   let checked = 0
   let allowed = 0
   // The server's cooldown survives a rotation, including a transient sign-out.
@@ -29,7 +30,7 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
   function reset(next: string | null) {
     scope = next
     previous = lastGood = undefined
-    checked = allowed = failures = 0
+    checked = allowed = failures = newestSnapshot = 0
   }
 
   function next(interval: number) {
@@ -108,8 +109,17 @@ export function campusSync(load: Source, revision?: Revision, now: () => number 
     } else {
       failures = 0
       allowed = checked + Math.max(MINUTE, hint)
-      // A new partial snapshot supersedes the old window list, including removed tiers.
+      // A confirmed empty list also has a timestamp. A lagging server must not
+      // restore retired tiers or limits, even after an intervening outage.
       lastGood = undefined
+      const stamp = result.updatedAt
+      if (newestSnapshot > checked) newestSnapshot = 0
+      if (stamp != null && stamp < newestSnapshot) {
+        return previous = { ...failure('olderSnapshot'), updatedAt: stamp, retryAt: allowed }
+      }
+      // Preserve legacy undated readings. A fast platform clock must not lock
+      // out subsequent snapshots when it returns to normal.
+      if (stamp != null && stamp <= checked) newestSnapshot = stamp
       if (result.meters.some(m => m.used !== null)) {
         result = { ...result, validAt: checked }
         lastGood = result

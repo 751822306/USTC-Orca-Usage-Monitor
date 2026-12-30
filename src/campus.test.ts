@@ -283,3 +283,50 @@ test('a failed lookup can reuse a labeled reading until a disabled key invalidat
   assert.deepEqual(await source.read(signal), failure('blocked'))
   assert.deepEqual((await source.read(signal)).meters, [])
 })
+
+test('older snapshots cannot restore removed windows or rate limits, even after a failed retry', async () => {
+  let now = start
+  const empty = parseTokenWorks({ data_updated_at: start, key: { budget_windows: [] } }, start)
+  const old: Reading = { ...sample('6h', start + 600_000), rpm: 10, unlimited: ['parallel'] }
+  const replies = [empty, { ...old, retryAfterMs: 90_000 }, failure('busy'), old,
+    { ...sample('2h', start + 600_000), updatedAt: start + 60_000 }]
+  const source = campusSync(async () => replies.shift()!, undefined, () => now)
+  await source.read(signal)
+  now += 60_000
+  const rejected = await source.read(signal)
+  assert.equal(rejected.issue, 'olderSnapshot')
+  assert.deepEqual(rejected.meters, [])
+  assert.equal(rejected.rpm, undefined)
+  assert.equal(rejected.unlimited, undefined)
+  assert.equal(rejected.updatedAt, old.updatedAt)
+  assert.equal(rejected.validAt, undefined)
+  assert.equal(source.next(10), now + 90_000)
+  now += 89_999
+  assert.deepEqual(await source.read(signal), rejected)
+  now++
+  assert.deepEqual((await source.read(signal)).meters, [])
+  now += 5000
+  assert.deepEqual((await source.read(signal)).meters, [])
+  now += 60_000
+  assert.equal((await source.read(signal)).meters[0].label, '2h')
+})
+
+test('comparison uses only dated snapshots of the same grant and never pins the clock to a future date', async () => {
+  let now = start
+  let scope = 'first'
+  const read = (updatedAt: number | null) => ({ ...sample('2h', start + 900_000), updatedAt })
+  const replies = [read(null), read(start + 900_000), read(start), read(start),
+    { ...read(start - 1), issue: 'syncing' as const }, failure('network'), failure('blocked'), read(start - 1)]
+  const source = campusSync(async () => replies.shift()!, async () => scope, () => now)
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await source.read(signal)).meters[0].remaining, 70)
+    now += 60_000
+  }
+  assert.deepEqual((await source.read(signal)).meters, [])
+  now += 60_000
+  assert.deepEqual((await source.read(signal)).meters, [])
+  now += 5000
+  assert.deepEqual(await source.read(signal), failure('blocked'))
+  scope = 'second'
+  assert.equal((await source.read(signal)).meters[0].remaining, 70)
+})

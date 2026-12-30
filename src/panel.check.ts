@@ -27,6 +27,15 @@ export function example(): Snapshot {
 
 export const demos = {
   packageAvailable: example(),
+  olderSnapshot: {
+    ...example(),
+    tokenworks: { ...failure('olderSnapshot'), updatedAt: stamp - 120_000, retryAt: stamp + 60_000 },
+    qoder: parseQoder({
+      isQuotaExceeded: true, userQuota: { remaining: 1 },
+      orgResourcePackage: { available: true, cap: 20, used: 5 },
+      addOnQuota: { remaining: 2 }, dedicatedResourcePackages: [{ remaining: 3 }]
+    }, stamp)
+  },
   uncertainExpiry: {
     ...example(),
     qoder: parseQoder({

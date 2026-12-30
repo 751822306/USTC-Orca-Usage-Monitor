@@ -43,6 +43,10 @@ Check the identifier with `orca plugin list --json`. Orca derives the publisher 
 
 USTC [updates usage snapshots about once a minute](https://tokenworks.ustc.edu.cn/releases/0.3.2.html). If the gateway rejects a request for insufficient budget, its live count takes precedence. Amounts use the platform's units without assuming a currency.
 
+The current source compares platform timestamps within a single authorization, including snapshots with an empty window list. If a snapshot is older, the panel hides budgets and rate limits and shows the next retry time. Equal timestamps can still carry updates. Missing and future timestamps keep their existing display behavior and do not set the reference time.
+
+When [Qoder CN reports that the account has exhausted its available Credits](https://docs.qoder.cn/cli/sdk/cost-usage), the current source hides spendable balances even if a shared pool still holds Credits. Usage, totals and percentages remain visible. Balances return when the account has access again.
+
 - **USTC windows** show spend, limit, remaining budget and the next reset. Equal durations with compatible limits and resets merge conservatively. Conflicting limits or resets stay separate. Windows can count the same transaction. Do not sum them or convert budget units directly to tokens. The status bar normally shows the percentage used for the valid window with the smallest known balance. A partial snapshot shows 同步中 (syncing).
 - **When to check again** Multiple exhausted windows can restrict usage even after the first resets. The panel keeps all reset times and suggests checking after the last exhausted window resets. It flags missing reset times and skips predictions for cached readings. The gateway determines actual availability.
 - **Rate limits** show requests per minute (RPM), tokens per minute (TPM) and concurrent requests. 不限 means explicitly unlimited. A dash means unknown. Zero and overspend have distinct displays. An explicitly empty window list clears old tiers. Invalid or elapsed reset times hide the affected amounts until the next valid snapshot. Unknown percentages have no progress bar.

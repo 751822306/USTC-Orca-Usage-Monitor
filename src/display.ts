@@ -36,6 +36,7 @@ export function issueText(issue: Issue, school: boolean): string {
     case 'missing': return '未找到 Qoder CN CLI，请检查 qoder-cn 安装。'
     case 'blocked': return '学校模型凭据已停用，请在词元工坊检查账号状态。'
     case 'syncing': return '平台快照待更新，暂时无法确定的用量显示为横线。'
+    case 'olderSnapshot': return '平台返回了更早的快照。已隐藏预算和限流信息，稍后自动重试。'
     case 'busy': return '学校服务繁忙或限流，请稍后刷新。'
     case 'timeout': return '查询超时，请检查网络后重试。'
     case 'network': return '无法连接学校服务，请检查网络后刷新。'
@@ -54,7 +55,7 @@ function shortIssue(data: Reading | null): string {
   if (data.issue === 'forbidden') return '权限受限'
   if (data.issue === 'incompatible') return '协议不兼容'
   if (data.issue === 'blocked') return '停用'
-  if (data.issue === 'syncing') return '同步中'
+  if (data.issue === 'syncing' || data.issue === 'olderSnapshot') return '同步中'
   if (data.issue === 'busy') return '繁忙'
   if (data.issue === 'timeout') return '超时'
   if (data.issue === 'network') return '离线'
@@ -106,14 +107,15 @@ export function tone(used: number | null) {
   return used >= 80 ? 'warning' : 'accent'
 }
 
-export function usable(m: Meter): boolean {
-  if (m.invalidExpiry) return false
+export function usable(m: Meter, exceeded = false): boolean {
+  if (exceeded || m.invalidExpiry) return false
   return m.kind === 'org' ? m.available === true : m.available !== false
 }
 
-export function availabilityLabel(m: Meter): string {
+export function availabilityLabel(m: Meter, exceeded = false): string {
   if (m.available === false) return ' · 不可用'
   if (m.invalidExpiry) return ' · 有效期待核验'
+  if (exceeded) return ' · 账号额度已耗尽'
   if (m.kind === 'org') return m.available ? ' · 共享' : ' · 可用性未知'
   return ''
 }
@@ -173,8 +175,8 @@ export function statusItem(state: Snapshot) {
     if (data.updatedAt) lines.push((data.cached ? '缓存快照 ' : '平台快照 ') + chinaTime(data.updatedAt))
     if (data.retryAt) lines.push('下次尝试 ' + chinaTime(data.retryAt, false, true))
     if (data.meters.length) lines.push(name + '　' + data.meters.map(m => {
-      const label = m.label + availabilityLabel(m)
-      if (!usable(m)) return label
+      const label = m.label + availabilityLabel(m, data.exceeded)
+      if (!usable(m, data.exceeded)) return label
       const value = m.percent === null && m.remaining !== null ? balance(m) : percent(m.percent)
       return label + ' ' + value
     }).join(' / '))

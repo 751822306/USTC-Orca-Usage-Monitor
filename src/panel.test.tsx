@@ -238,6 +238,12 @@ test('synthetic scenarios render without host refusals or warnings', async () =>
       assert.ok(!JSON.stringify(view.host.calls).includes('usage.launch'))
       if (name === 'personal') assert.ok(view.find({ text: /可更新/ }))
       if (name === 'partial') assert.ok(view.find({ text: '余额待更新' }))
+      if (name === 'olderSnapshot') {
+        assert.ok(view.find({ text: /更早的快照/ }))
+        assert.ok(view.find({ text: '下次尝试 06-12 10:16:00' }))
+        assert.equal(view.find({ text: /RPM|后复查|剩余|未提供预算窗口/ }), null)
+        assert.match(statusItem(data).text, /词元 同步中.*Qoder 已耗尽/)
+      }
       if (name === 'schoolOffline') assert.ok(view.find({ text: '剩余 800' }))
       if (name === 'rollover') {
         assert.ok(view.find({ text: '刷新中' }))
@@ -261,6 +267,27 @@ test('a disabled package cannot be presented as spendable credit', async () => {
   assert.ok(view.find({ text: /组织资源包 · 不可用/ }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+test('account exhaustion suppresses spendable balances without erasing package usage or affecting campus', async () => {
+  const state = { ...example(), qoder: demos.olderSnapshot.qoder }
+  const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
+  try {
+    assert.ok(view.find({ text: '账号可用额度已耗尽' }))
+    assert.ok(view.find({ text: '5 / 20' }))
+    assert.ok(view.find({ text: '剩余 45' }))
+    assert.equal(view.find({ text: /^剩余 (1|2|3|15)$/ }), null)
+    assert.ok(view.find({ type: 'Progress', label: /组织资源包已用比例.*账号额度已耗尽/ }))
+    const item = statusItem(state)
+    assert.match(item.text, /Qoder 已耗尽/)
+    assert.ok(!item.tooltip.includes('剩余'))
+    assert.match(item.tooltip, /组织资源包.*账号额度已耗尽/)
+    await view.post('usage.changed', example())
+    assert.ok(view.find({ text: '剩余 800' }))
+    assert.equal(view.find({ text: /账号额度已耗尽/ }), null)
+  } finally {
+    await view.unmount()
+  }
 })
 
 test('an invalid expiry suppresses only the affected balance, including after a live change and recovery', async () => {
