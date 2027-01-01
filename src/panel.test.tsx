@@ -104,6 +104,30 @@ test('a cached snapshot is dated separately from local checks and release inform
   await view.unmount()
 })
 
+test('a newer announcement does not establish Windows rollout or change the grant state', async () => {
+  const state = demos.updateAvailable
+  const view = await mount(panel, { host: mockHost({ requests: { 'usage.get': state } }) })
+  try {
+    assert.equal(view.find({ text: /可更新|已推送至本机/ }), null)
+    assert.equal(view.find({ type: 'Link', text: '校方公告' })?.props.href, 'https://tokenworks.ustc.edu.cn/releases/')
+    assert.ok(view.find({ text: /公告版本较新.*词元工坊内检查更新.*Windows/ }))
+    for (const versions of [
+      { installed: null, latest: '0.3.10' }, { installed: '0.3.4', latest: null },
+      { installed: '0.3.10', latest: '0.3.10' }, { installed: '0.3.11', latest: '0.3.10' }
+    ]) {
+      await view.post('usage.changed', { ...state, versions })
+      assert.equal(view.find({ text: /可更新|公告版本较新|检查更新/ }), null)
+      assert.ok(view.find({ text: '授权过期' }))
+      if (!versions.installed) assert.ok(view.find({ text: /未识别/ }))
+      if (!versions.latest) assert.ok(view.find({ text: /待核验/ }))
+    }
+    assert.deepEqual(view.host.callsOf('shell.openExternal'), [])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
 test('manual refresh, interval changes, and background updates reach the panel', async () => {
   let state = example()
   const host = mockHost({ requests: {
@@ -233,10 +257,10 @@ test('synthetic scenarios render without host refusals or warnings', async () =>
         assert.ok(view.find({ text: /在词元工坊内检查更新/ }))
         assert.ok(view.find({ text: /本地访问授权已过期/ }))
       }
-      if (name === 'expiredSession' || name === 'upgradeRequired') assert.equal(view.find({ text: /可更新/ }), null)
+      if (name === 'expiredSession' || name === 'upgradeRequired') assert.equal(view.find({ text: /检查更新/ }), null)
       if (name === 'upgradeRequired') assert.ok(view.find({ text: /426/ }))
       assert.ok(!JSON.stringify(view.host.calls).includes('usage.launch'))
-      if (name === 'personal') assert.ok(view.find({ text: /可更新/ }))
+      if (name === 'personal') assert.ok(view.find({ text: /公告版本较新/ }))
       if (name === 'partial') assert.ok(view.find({ text: '余额待更新' }))
       if (name === 'olderSnapshot') {
         assert.ok(view.find({ text: /更早的快照/ }))

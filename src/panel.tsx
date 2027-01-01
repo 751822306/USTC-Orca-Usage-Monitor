@@ -172,8 +172,8 @@ function Service({ data, school, versions, checkedAt, lost }: {
         )}
         {school && versions && (
           <Stack gap="xs">
-            <Text size="xs" muted>词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方正式版</Link> {versions.latest ?? '待核验'}</Text>
-            {newerRelease(versions) && <Text size="sm" tone="warning">有正式版可更新，请在词元工坊内检查更新。</Text>}
+            <Text size="xs" muted>词元工坊 {versions.installed ?? '未识别'} · <Link href="https://tokenworks.ustc.edu.cn/releases/">校方公告</Link> {versions.latest ?? '待核验'}</Text>
+            {newerRelease(versions) && <Text size="sm">公告版本较新。请在词元工坊内检查更新，确认 Windows 版是否已推送。</Text>}
           </Stack>
         )}
         {!school && data && (

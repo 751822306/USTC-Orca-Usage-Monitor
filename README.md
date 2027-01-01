@@ -76,7 +76,7 @@ orca plugin install 751822306/USTC-Orca-Usage-Monitor@v0.3.0 --json
 | 用途 | 实际访问 |
 | --- | --- |
 | 校方用量 | 读取 `%APPDATA%\tokenworks-desktop-harness\.credentials.yaml` 的文件属性和内容，只解析 `DSH_OIDC_USTC_SESSION`。用有效会话的访问令牌向固定的 [id.ustc.edu.cn 用量接口](https://id.ustc.edu.cn/ai/api/v1/usage) 发起 HTTPS GET，拒绝重定向。不续签、不改写登录文件、不查询模型密钥。 |
-| 校方版本提示 | 启动及约每小时从当前用户安装登记读取词元工坊版本。独立匿名读取[正式版列表](https://tokenworks.ustc.edu.cn/releases/)，成功缓存约 24 小时，失败约一小时后重查。仅比较日期有效、链接与标题一致的正式版。待核验时不建议升级。请在词元工坊内更新，插件不下载安装包。 |
+| 校方版本提示 | 启动及约每小时从当前用户安装登记读取词元工坊版本。独立匿名读取[校方公告](https://tokenworks.ustc.edu.cn/releases/)，成功缓存约 24 小时，失败约一小时后重查。仅比较日期有效、链接与标题一致的正式版。公告可能早于 Windows 稳定版推送。侧栏只提示版本差异，实际推送和升级请在词元工坊内确认。插件不下载安装包。 |
 | Qoder CN | 在 `%USERPROFILE%\.qoder-cn` 下运行 `bin\qoderclicn\qoderclicn.exe --sdk`，传入筛选后的环境变量，仅初始化、查询账号用量并退出。客户端自行处理登录、代理、网络和本地状态，具体外联主机由其版本与配置决定。插件不直接向 Qoder 发送 HTTP 请求。 |
 | 状态栏与侧栏 | 通过 `statusBar.update` 更新自身状态栏。点击时调用本机 Orca CLI 打开 `usage` 面板，仅在未找到 GitHub 标识时尝试本地标识。 |
 | 桌面按钮 | 仅接受本插件侧栏的两个固定目标。用系统 Windows PowerShell 读取当前用户的安装登记，在固定磁盘上核验路径、产品、版本和 Authenticode 签名，直接无参数启动桌面程序。支持词元工坊正式版与按版本目录安装的 Qoder CN。无法验证时可从开始菜单打开，网页不会自动打开。 |
